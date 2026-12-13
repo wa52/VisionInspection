@@ -1,0 +1,7 @@
+{
+  "id": "sdk.echo",
+  "version": "1.0.0",
+  "sdkApiVersion": 1,
+  "entryAssembly": "VisionInspection.PluginFixture.dll",
+  "entryType": "PluginFixture.EchoPlugin"
+}

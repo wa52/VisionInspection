@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>VisionInspection.Sdk</AssemblyName>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="OpenCvSharp4" Version="4.13.0.20260627" />
+    <Compile Include="..\Detection\IModelNode.cs" Link="Contracts\IModelNode.cs" />
+    <Compile Include="..\Models\Recipe.cs" Link="Contracts\Recipe.cs" />
+    <Compile Include="..\Detection\RoiRect.cs" Link="Contracts\RoiRect.cs" />
+    <Compile Include="..\Camera\IoCommunicationSettings.cs" Link="Contracts\IoCommunicationSettings.cs" />
+    <Compile Include="..\Comm\CommContracts.cs" Link="Contracts\CommContracts.cs" />
+    <Compile Include="..\UiIcon.cs" Link="UI\UiIcon.cs" />
+    <Compile Include="..\UiInteractionPolicy.cs" Link="UI\UiInteractionPolicy.cs" />
+    <InternalsVisibleTo Include="VisionInspection" />
+    <InternalsVisibleTo Include="VisionInspection.Tests" />
+  </ItemGroup>
+</Project>

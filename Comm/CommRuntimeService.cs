@@ -1,36 +1,5 @@
 namespace VisionInspection.Comm;
 
-/// <summary>发送结果：Ok=已发出；失败时 Error 给可操作提示。</summary>
-public readonly record struct CommSendOutcome(bool Ok, string? Error)
-{
-    public static CommSendOutcome Fail(string error) => new(false, error);
-    public static readonly CommSendOutcome Success = new(true, null);
-}
-
-/// <summary>接收结果：Ok=true 且 TimedOut=false → Text 有效；Ok=true 且 TimedOut=true → 超时无数据；Ok=false → Error 给可操作提示。</summary>
-public readonly record struct CommReceiveOutcome(bool Ok, string Text, bool TimedOut, string? Error)
-{
-    public static CommReceiveOutcome Got(string text) => new(true, text, false, null);
-    public static readonly CommReceiveOutcome Timeout = new(true, "", true, null);
-    public static CommReceiveOutcome Fail(string error) => new(false, "", false, error);
-}
-
-/// <summary>
-/// 方案级通信运行时接缝：发送数据/接收数据节点经 PipelineRunContext 拿到它收发文本。
-/// 与通信管理弹窗（纯联调工具，链路归弹窗所有）分离；IsHeld 供弹窗做互斥守卫。
-/// </summary>
-public interface ICommRuntime
-{
-    /// <summary>按设备名发送文本（设备配置取自 comm.json；链路未就绪返回失败）。</summary>
-    CommSendOutcome Send(string deviceName, string text);
-
-    /// <summary>按设备名取一条收到的文本；无积压时阻塞等待至 timeoutMs（毫秒，0=只取积压）。</summary>
-    CommReceiveOutcome Receive(string deviceName, int timeoutMs);
-
-    /// <summary>该设备是否已被运行时持有（打开过链路）——通信管理弹窗连接前用它拦截重复占用。</summary>
-    bool IsHeld(string deviceName);
-}
-
 /// <summary>
 /// 生产通信运行时：按设备名惰性建链（设备配置每次建链时从 comm.json 现读，弹窗改参数后即时生效），
 /// 收到的文本进每设备有界 FIFO 队列（容量 64，满丢最旧）；链路断开后丢弃该链路，下次收发自动重建。

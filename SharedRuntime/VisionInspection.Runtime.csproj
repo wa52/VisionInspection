@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Sdk\VisionInspection.Sdk.csproj" />
+    <PackageReference Include="ByteTrack.NET" Version="1.0.0" />
+    <Compile Include="..\Detection\YoloPostprocess.cs" Link="YoloPostprocess.cs" />
+    <Compile Include="..\Detection\ByteTrackNode.cs" Link="ByteTrackNode.cs" />
+    <Compile Include="..\Detection\Tracking\TrackingData.cs" Link="TrackingData.cs" />
+    <InternalsVisibleTo Include="VisionInspection.Tests" />
+  </ItemGroup>
+</Project>

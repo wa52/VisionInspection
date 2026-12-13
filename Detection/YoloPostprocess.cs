@@ -9,6 +9,25 @@ public readonly record struct YoloDetection(int ClassIndex, string Class, float 
 /// </summary>
 public static class YoloPostprocess
 {
+    public static List<(float Cx, float Cy, float W, float H, int ClassIndex, float Conf)> ParseEndToEnd(
+        float[] data, float confidence, int classCount)
+    {
+        if (data.Length % 6 != 0) throw new ArgumentException("End-to-end detections require six columns.");
+        var boxes = new List<(float, float, float, float, int, float)>();
+        for (var i = 0; i < data.Length; i += 6)
+        {
+            var score = data[i + 4];
+            if (!float.IsFinite(score) || score <= confidence || score > 1) continue;
+            var cls = data[i + 5];
+            var x1 = data[i]; var y1 = data[i + 1]; var x2 = data[i + 2]; var y2 = data[i + 3];
+            if (!float.IsFinite(cls) || cls < 0 || cls >= classCount || cls != MathF.Truncate(cls)
+                || !float.IsFinite(x1) || !float.IsFinite(y1) || !float.IsFinite(x2) || !float.IsFinite(y2)
+                || x2 <= x1 || y2 <= y1) continue;
+            boxes.Add(((x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1, (int)cls, score));
+        }
+        return boxes;
+    }
+
     /// <summary>letterbox 等比适配参数：scale = 缩放比，(Dx,Dy) = 模型输入内的留白偏移。</summary>
     public static (double Scale, double Dx, double Dy) LetterboxFit(int srcW, int srcH, int dstW, int dstH)
     {
