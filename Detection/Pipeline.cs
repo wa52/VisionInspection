@@ -3,6 +3,7 @@ using OpenCvSharp;
 using VisionInspection.Camera;
 using VisionInspection.Comm;
 using VisionInspection.Models;
+using VisionInspection.Plugins;
 
 namespace VisionInspection.Detection;
 
@@ -14,6 +15,11 @@ public sealed class PipelineResult
     public double? Threshold { get; set; }
     public string ProcessedAt { get; set; } = "";
     public string? Error { get; set; }
+    /// <summary>单节点调试的目标；为空表示完整流程结果，不根据任务名称推断。</summary>
+    public string? DebugNodeName { get; set; }
+    /// <summary>视频源到达文件末尾；连续运行应正常退出，不再派发最后一帧。</summary>
+    public bool EndOfStream { get; set; }
+    public bool SourceFailed { get; set; }
     /// <summary>节点名 → 该节点输出值（供 UI 展示每模型 score）。</summary>
     public Dictionary<string, Dictionary<string, string>> NodeValues { get; } = new();
     /// <summary>PatchCore 热图（若有）。</summary>
@@ -32,7 +38,7 @@ public sealed class PipelineResult
 }
 
 /// <summary>检测流水线：按 recipe 的节点顺序运行 → 判断模块求值 → 产出最终 OK/NG。</summary>
-public sealed class Pipeline : IDisposable
+public sealed partial class Pipeline : IDisposable
 {
     private readonly Recipe _recipe;
     private readonly List<IModelNode> _nodes = new();
@@ -54,6 +60,7 @@ public sealed class Pipeline : IDisposable
             else
             {
                 node = NodeFactory.FromRecipeNode(rn);
+                if (node is YoloNode yolo) yolo.Log = _log;
                 // 只加载启用节点：禁用节点不消耗模型加载资源。
                 // 加载失败不阻断建线（记校验日志，运行时该节点报 ERROR 并提示检查模型路径）。
                 if (node.Enabled)
@@ -68,6 +75,8 @@ public sealed class Pipeline : IDisposable
                 case SaveImageNode s: s.Log = _log; break;
                 case CameraIoNode c: c.Log = _log; break;
                 case ImageSourceNode isrc: isrc.Log = _log; break;
+                case VideoSourceNode video: video.Log = _log; break;
+                case MultiObjectTrackingNode tracking: tracking.Log = _log; break;
                 case BinarizeNode bz: bz.Log = _log; break;
                 case GeometryNode geo: geo.Log = _log; break;
                 case ColorTransformNode ct: ct.Log = _log; break;
@@ -131,6 +140,7 @@ public sealed class Pipeline : IDisposable
         if (node == null) return false;
 
         node.SetParam(key, value);
+        InvalidateDebugFrom(nodeName);
         if (node.Enabled)
         {
             TryLoadModel(node);
@@ -146,13 +156,23 @@ public sealed class Pipeline : IDisposable
         {
             switch (node)
             {
+                case RealtimeTrackingNode tracking:
+                    tracking.EnsureLoaded(_recipe.BaseDir);
+                    break;
                 case PatchCoreNode pc:
                     pc.EnsureLoaded(_recipe.BaseDir);
                     _log?.Invoke($"[校验] {node.Name}: 模型已加载: {pc.ResolvedModelDir}");
                     break;
+                case VideoSourceNode video:
+                    video.EnsureOpened(_recipe.BaseDir);
+                    _log?.Invoke($"[校验] {node.Name}: 已打开视频源: {video.ResolvedPath}");
+                    break;
                 case YoloNode yn:
                     yn.EnsureLoaded(_recipe.BaseDir);
                     _log?.Invoke($"[校验] {node.Name}: 模型已加载: {yn.ResolvedModelDir}");
+                    break;
+                case IPluginRuntime plugin:
+                    plugin.Initialize(new(string.IsNullOrWhiteSpace(_recipe.BaseDir) ? Directory.GetCurrentDirectory() : _recipe.BaseDir, _log));
                     break;
                 case SegNode sg:
                     sg.EnsureLoaded(_recipe.BaseDir);
@@ -174,7 +194,7 @@ public sealed class Pipeline : IDisposable
         }
         catch (Exception ex)
         {
-            var hint = node is YoloNode or SegNode or SemanticSegNode or ContourMatchNode or CharRecNode ? "「模型目录」" : "「模型路径」";
+            var hint = node is VideoSourceNode ? "「视频文件」" : node is YoloNode or PluginNode or SegNode or SemanticSegNode or ContourMatchNode or CharRecNode ? "「模型目录/插件参数」" : "「模型路径」";
             _log?.Invoke($"[校验] {node.Name}: 模型加载失败: {ex.Message}（请检查{hint}参数）");
         }
     }
@@ -182,21 +202,42 @@ public sealed class Pipeline : IDisposable
     /// <summary>运行整条流水线。返回最终结果；任一启用节点异常 → 整线判定 ERROR。
     /// sourceOverrides：外部注入指定节点的输出图（通常是图像源节点，用于打分目录走与检测完全相同的链路）；
     /// 命中的图像源节点跳过自身取图，注入的 Mat 所有权归 Run（与 bgr 同实例则由调用方释放）。</summary>
+    /// <summary>一次新播放启动时仅重置已经播放完毕的视频源，保留中途暂停的游标。</summary>
+    public void RestartCompletedVideoSources()
+    {
+        foreach (var source in _nodes.OfType<VideoSourceNode>()) source.RestartIfFinished();
+    }
+
     public PipelineResult Run(
         Mat bgr,
         string imageName,
         string? vmSource = null,
         Action<IoCommunicationSettings>? cameraIoOutput = null,
         IReadOnlyDictionary<string, Mat>? sourceOverrides = null,
-        ICommRuntime? commRuntime = null)
+        ICommRuntime? commRuntime = null,
+        bool acceptTracking = true,
+        IReadOnlyDictionary<string, Dictionary<string, string>>? initialNodeValues = null,
+        string? debugTarget = null)
     {
         var result = new PipelineResult
         {
             Image = imageName,
             ProcessedAt = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fff"),
+            DebugNodeName = debugTarget,
         };
         _nodeFailed = false;
         var ctx = new PipelineRunContext(bgr, cameraIoOutput, commRuntime);
+        HashSet<string>? debugPlan = null;
+        if (debugTarget == null) ClearDebugCache();
+        else debugPlan = PrepareDebug(debugTarget, ctx, result);
+        if (initialNodeValues != null)
+            foreach (var (name, values) in initialNodeValues)
+            {
+                var initial = new NodeResult { Decision = values.GetValueOrDefault("decision", "OK") };
+                foreach (var (key, value) in values) initial.Values[key] = value;
+                ctx.Results[name] = initial;
+                result.NodeValues[name] = new(values);
+            }
         if (sourceOverrides is not null)
         {
             foreach (var (name, mat) in sourceOverrides)
@@ -210,6 +251,7 @@ public sealed class Pipeline : IDisposable
         foreach (var node in _nodes)
         {
             if (!node.Enabled) continue;
+            if (debugPlan != null && !debugPlan.Contains(node.Name)) continue;
             if (sourceOverrides is not null && node is ImageSourceNode && sourceOverrides.ContainsKey(node.Name))
             {
                 skippedNodes.Add(node.Name);
@@ -242,11 +284,19 @@ public sealed class Pipeline : IDisposable
                     nr.Values["decision"] = nr.Decision;
                 }
                 ctx.Results[node.Name] = nr;
+                if (nr.Error != null) nr.Values["error"] = nr.Error;
+                if (debugTarget != null) InvalidateDebugFrom(node.Name);
+                CacheDebug(node.Name, nr, ctx.PoseCorrection);
                 if (nr.OutputImage != null)
                 {
                     ctx.Images[node.Name] = nr.OutputImage;
                 }
                 result.NodeValues[node.Name] = new Dictionary<string, string>(nr.Values);
+                if (debugTarget != null && nr.Decision == "ERROR")
+                {
+                    _nodeFailed = true;
+                    result.Error = $"{node.Name}: {nr.Error ?? "节点执行失败"}";
+                }
                 if (nr.Annotations.Count > 0)
                 {
                     result.NodeAnnotations[node.Name] = nr.Annotations;
@@ -267,15 +317,29 @@ public sealed class Pipeline : IDisposable
                 {
                     ranModelNode = true;
                 }
-                _log?.Invoke($"[流水线] {node.Name}: {string.Join(",", nr.Values.Select(kv => $"{kv.Key}={kv.Value}"))}");
+                _log?.Invoke($"[流水线] {node.Name}: {string.Join(",", nr.Values.Where(kv => !kv.Key.EndsWith("_json", StringComparison.Ordinal)).Select(kv => $"{kv.Key}={kv.Value}"))}");
+                if (node is VideoSourceNode && nr.Values.GetValueOrDefault("eof") == "true")
+                {
+                    result.EndOfStream = true;
+                    break;
+                }
+                if (debugTarget != null && _nodeFailed) break;
+                if (debugTarget == null && node is RealtimeTrackingNode tracking)
+                {
+                    if (tracking.PendingIds.Length == 0) break;
+                    if (acceptTracking) tracking.Accept(tracking.PendingIds);
+                }
             }
             catch (Exception ex)
             {
+                InvalidateDebugFrom(node.Name);
                 result.Error = $"{node.Name}: {ex.Message}";
                 result.NodeValues[node.Name] = new Dictionary<string, string> { ["error"] = ex.Message, ["decision"] = "ERROR" };
                 _log?.Invoke($"[流水线] {node.Name} 异常: {ex.Message}");
                 // 任一启用节点出错 → 决策覆写为 ERROR（不能静默回退 OK 放行）
                 _nodeFailed = true;
+                if (node is VideoSourceNode) result.SourceFailed = true;
+                if (debugTarget != null || node is RealtimeTrackingNode or VideoSourceNode) break;
             }
         }
 
@@ -293,6 +357,11 @@ public sealed class Pipeline : IDisposable
 
         // 自动显示：本轮所有非空节点图像移交调用方（UI 缩略图条逐节点查看）；DisplayImage 指向最后一个
         TransferNodeImages(result, ctx.Images);
+        if (debugTarget != null && result.NodeImages.TryGetValue(debugTarget, out var debugImage))
+        {
+            result.DisplayNodeName = debugTarget;
+            result.DisplayImage = debugImage;
+        }
 
         // 释放节点输出图（ctx.Images 中的 Mat 由各节点创建，非输入图）
         foreach (var img in ctx.Images.Values)
@@ -398,7 +467,7 @@ public sealed class Pipeline : IDisposable
             if (nr.Annotations.Count > 0) result.NodeAnnotations[name] = nr.Annotations;
             if (nr.Threshold is { } th && result.NodeThreshold == null) result.NodeThreshold = th;
             if (nr.HeatMap != null) result.HeatMap = nr.HeatMap;
-            _log?.Invoke($"[流水线] {name}: {string.Join(",", nr.Values.Select(kv => $"{kv.Key}={kv.Value}"))}");
+            _log?.Invoke($"[流水线] {name}: {string.Join(",", nr.Values.Where(kv => !kv.Key.EndsWith("_json", StringComparison.Ordinal)).Select(kv => $"{kv.Key}={kv.Value}"))}");
         }
 
         // 阶段2：按序串行跑判断/保存节点（依赖阶段1结果）。
@@ -431,7 +500,7 @@ public sealed class Pipeline : IDisposable
                 if (nr.Threshold is { } th && result.NodeThreshold == null) result.NodeThreshold = th;
                 if (nr.HeatMap != null) result.HeatMap = nr.HeatMap;
                 if (node is DecisionNode) ctx.DecisionResult = nr;
-                _log?.Invoke($"[流水线] {node.Name}: {string.Join(",", nr.Values.Select(kv => $"{kv.Key}={kv.Value}"))}");
+                _log?.Invoke($"[流水线] {node.Name}: {string.Join(",", nr.Values.Where(kv => !kv.Key.EndsWith("_json", StringComparison.Ordinal)).Select(kv => $"{kv.Key}={kv.Value}"))}");
             }
             catch (Exception ex)
             {
@@ -469,7 +538,7 @@ public sealed class Pipeline : IDisposable
             result.NodeImages[node.Name] = img;
             images.Remove(node.Name);
             lastName = node.Name;
-            if (node is OverlayDisplayNode) lastOverlayName = node.Name;
+            if (node is OverlayDisplayNode or MultiObjectTrackingNode or ByteTrackNode || NodeFactory.PluginDescriptor(node.Type)?.PreferPreview == true) lastOverlayName = node.Name;
             if (IsModelNode(node)) lastModelName = node.Name;
         }
 
@@ -502,10 +571,11 @@ public sealed class Pipeline : IDisposable
     }
 
     private static bool IsModelNode(IModelNode node) =>
+        node is PluginNode plugin ? plugin.Registration.Descriptor.IsModel :
         node is not DecisionNode and not SaveImageNode and not DisplayNode and not CameraIoNode
-        and not ImageSourceNode and not BinarizeNode and not GeometryNode and not KeyControlNode
+        and not ImageSourceNode and not VideoSourceNode and not MultiObjectTrackingNode and not BinarizeNode and not GeometryNode and not KeyControlNode
         and not SendDataNode and not ReceiveDataNode and not LineFindNode and not CircleFindNode
-        and not MeasureNodeBase and not OverlayDisplayNode;
+        and not MeasureNodeBase and not OverlayDisplayNode and not ByteTrackNode;
 
     /// <summary>
     /// 构建期校验节点引用（只记日志，不阻断）：source/条件引用的节点不存在、
@@ -579,6 +649,7 @@ public sealed class Pipeline : IDisposable
 
     public void Dispose()
     {
+        ClearDebugCache();
         foreach (var n in _nodes) n.Dispose();
         _nodes.Clear();
     }

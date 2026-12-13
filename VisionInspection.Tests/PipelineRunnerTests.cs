@@ -80,6 +80,7 @@ public class PipelineRunnerTests : IDisposable
 
         await runner.StopAsync();
         Assert.False(runner.IsRunning);
+        Assert.False(runner.IsContinuous);
     }
 
     [Fact]

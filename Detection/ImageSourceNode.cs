@@ -46,6 +46,9 @@ public sealed class ImageSourceNode : IModelNode
     private readonly List<string> _sequence = new();
     private bool _sequenceScanned;
     private int _cursor;
+    private readonly System.Diagnostics.Stopwatch _captureClock = System.Diagnostics.Stopwatch.StartNew();
+    private readonly string _captureStream = "camera:" + Guid.NewGuid().ToString("N");
+    private long _captureIndex;
 
     public ImageSourceNode(string name, Dictionary<string, string>? init = null)
     {
@@ -77,7 +80,16 @@ public sealed class ImageSourceNode : IModelNode
     public NodeResult Run(Mat bgr, PipelineRunContext ctx)
     {
         var kind = _params.GetValueOrDefault("source_kind") ?? "图像文件";
-        return string.Equals(kind, "相机", StringComparison.Ordinal) ? RunCamera(bgr) : RunFile();
+        if (!string.Equals(kind, "相机", StringComparison.Ordinal)) return RunFile();
+        var result = RunCamera(bgr);
+        if (result.OutputImage != null)
+        {
+            result.Values["stream_id"] = _captureStream;
+            result.Values["frame_index"] = (_captureIndex++).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            result.Values["timestamp_ms"] = _captureClock.Elapsed.TotalMilliseconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+            result.Values["timestamp_source"] = "capture_received";
+        }
+        return result;
     }
 
     /// <summary>

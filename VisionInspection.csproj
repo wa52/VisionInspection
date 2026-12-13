@@ -15,9 +15,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="ByteTrack.NET" Version="1.0.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
-    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.22.1" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.22.1" />
     <PackageReference Include="OpenCvSharp4" Version="4.13.0.20260627" />
     <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20260627" />
     <PackageReference Include="System.IO.Ports" Version="8.0.0" />
@@ -38,9 +39,30 @@
 
   <ItemGroup>
     <Compile Remove="VisionInspection.Tests\**" />
+    <Compile Remove="Sdk\**;SharedRuntime\**;Modules\**;plugins\**" />
+    <Compile Remove="Detection\IModelNode.cs;Models\Recipe.cs;Detection\RoiRect.cs;Camera\IoCommunicationSettings.cs;Comm\CommContracts.cs;UiIcon.cs;UiInteractionPolicy.cs" />
+    <Compile Remove="Detection\YoloPostprocess.cs;Detection\ByteTrackNode.cs;Detection\Tracking\TrackingData.cs" />
     <EmbeddedResource Remove="VisionInspection.Tests\**" />
     <None Remove="VisionInspection.Tests\**" />
   </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="Sdk\VisionInspection.Sdk.csproj" />
+    <ProjectReference Include="SharedRuntime\VisionInspection.Runtime.csproj" />
+    <ProjectReference Include="Modules\Football\VisionInspection.Football.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <Target Name="CopyBundledPlugins" AfterTargets="Build">
+    <ItemGroup>
+      <BundledPlugin Include="Modules\Football\bin\$(Configuration)\net8.0-windows\VisionInspection.Football.dll" />
+      <BundledPlugin Include="Modules\Football\bin\$(Configuration)\net8.0-windows\VisionInspection.Football.deps.json" />
+      <BundledPlugin Include="Modules\Football\plugin.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(BundledPlugin)" DestinationFolder="$(TargetDir)plugins\football" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishBundledPlugins" AfterTargets="Publish">
+    <ItemGroup><PublishedPlugin Include="$(TargetDir)plugins\football\*" /></ItemGroup>
+    <Copy SourceFiles="@(PublishedPlugin)" DestinationFolder="$(PublishDir)plugins\football" SkipUnchangedFiles="true" />
+  </Target>
 
   <ItemGroup>
     <None Include="appsettings.example.json" CopyToOutputDirectory="PreserveNewest" />

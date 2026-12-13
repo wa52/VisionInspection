@@ -34,15 +34,25 @@ public sealed class PipelineRunner : IDisposable
         Pipeline pipeline,
         string imageName,
         Action<IoCommunicationSettings>? cameraIoOutput = null,
-        ICommRuntime? commRuntime = null)
+        ICommRuntime? commRuntime = null,
+        string? debugNodeName = null)
     {
         ArgumentNullException.ThrowIfNull(pipeline);
         BeginRun(continuous: false);
         try
         {
+            pipeline.RestartCompletedVideoSources();
+        }
+        catch
+        {
+            EndRun();
+            throw;
+        }
+        try
+        {
             using var input = new Mat();
             var result = await Task.Run(
-                () => pipeline.Run(input, imageName, null, cameraIoOutput, null, commRuntime));
+                () => pipeline.Run(input, imageName, null, cameraIoOutput, null, commRuntime, debugTarget: debugNodeName));
             Completed?.Invoke(result);
             return result;
         }
@@ -71,6 +81,7 @@ public sealed class PipelineRunner : IDisposable
                 throw new InvalidOperationException("已有执行在进行中");
             }
 
+            pipeline.RestartCompletedVideoSources();
             IsRunning = true;
             IsContinuous = true;
             var cts = new CancellationTokenSource();
@@ -97,6 +108,7 @@ public sealed class PipelineRunner : IDisposable
                         }
 
                         Completed?.Invoke(result);
+                        if (result.EndOfStream || result.SourceFailed) break;
                         try
                         {
                             await Task.Delay(1, ct);
@@ -160,6 +172,7 @@ public sealed class PipelineRunner : IDisposable
         lock (_gate)
         {
             IsRunning = false;
+            IsContinuous = false;
             _cts?.Dispose();
             _cts = null;
             _continuousTask = null;

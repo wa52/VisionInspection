@@ -12,7 +12,7 @@ namespace VisionInspection;
 /// 方案结构/模型路径变化后由 UI 调 Invalidate() 标脏，下次 PrepareAsync 重建流水线。
 /// Completed/StateChanged/Failed 均在后台线程回调，UI 侧自行调度。
 /// </summary>
-public sealed class RecipeExecutionService : IDisposable
+public sealed partial class RecipeExecutionService : IDisposable
 {
     private readonly Func<Recipe?> _getRecipe;
     private readonly Action<string> _log;
@@ -24,9 +24,10 @@ public sealed class RecipeExecutionService : IDisposable
     private Pipeline? _pipeline;
     private bool _pipelineDirty = true;
     private bool _disposed;
+    public bool IsPreparing { get; private set; }
 
-    public bool IsRunning => _runner.IsRunning;
-    public bool IsContinuous => _runner.IsContinuous;
+    public bool IsRunning => _runner.IsRunning || _monitoringStarting || _monitoring?.IsRunning == true;
+    public bool IsContinuous => _runner.IsContinuous || _monitoringStarting || _monitoring?.IsRunning == true;
 
     /// <summary>当前流水线（打分目录等直接消费方；PrepareAsync 成功后可用）。</summary>
     public Pipeline? CurrentPipeline => _pipeline;
@@ -58,21 +59,27 @@ public sealed class RecipeExecutionService : IDisposable
     /// <summary>方案结构/参数变化后标脏：下次 PrepareAsync 重建流水线。</summary>
     public void Invalidate() => _pipelineDirty = true;
 
+    public void ReleaseIdlePipeline()
+    {
+        if (IsRunning || IsPreparing) throw new InvalidOperationException("请先等待模型加载并停止执行，再重载插件。");
+        _pipeline?.Dispose(); _pipeline = null; _pipelineDirty = true;
+    }
+
     /// <summary>
     /// 确保流水线就绪：脏则后台重建、注入帧提供器、校验 @input 引用。失败记日志返回 false。
     /// </summary>
-    public async Task<bool> PrepareAsync()
+    public async Task<bool> PrepareAsync(bool requireImageSource = true)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_runner.IsRunning)
+        if (IsRunning || IsPreparing)
         {
             _log("[执行] 已有执行在进行中，请先停止");
             return false;
         }
         var recipe = _getRecipe();
         if (recipe == null) return false;
-        var hasImageSource = recipe.Nodes.Any(n => n.Enabled && (n.Type == "ImageSource" || n.Type == "ImageLoad"));
-        if (!hasImageSource)
+        var hasImageSource = recipe.Nodes.Any(n => n.Enabled && n.Type is "ImageSource" or "ImageLoad" or "VideoSource");
+        if (requireImageSource && !hasImageSource)
         {
             _log("[执行] 方案中没有启用的图像源节点，请先添加「图像源」作为流程起点");
             return false;
@@ -84,6 +91,7 @@ public sealed class RecipeExecutionService : IDisposable
             Pipeline built;
             try
             {
+                IsPreparing = true;
                 built = await Task.Run(() => new Pipeline(recipe, _log));
             }
             catch (Exception ex)
@@ -92,6 +100,7 @@ public sealed class RecipeExecutionService : IDisposable
                 _log("[执行] 流水线构建失败: " + ex.Message + "（请检查各节点参数，如 PatchCore 的「模型路径」）");
                 return false;
             }
+            finally { IsPreparing = false; }
             _pipeline = built;
             _pipelineDirty = false;
             _log($"[执行] 流水线已就绪: {_pipeline.Nodes.Count(n => n.Enabled)} 个启用节点");
@@ -116,6 +125,7 @@ public sealed class RecipeExecutionService : IDisposable
     /// <summary>单次执行一遍流水线（图像由图像源节点取得）。准备失败/异常记日志不抛出。</summary>
     public async Task RunOnceAsync()
     {
+        if (_monitoring?.IsRunning == true) { _log("[执行] 请先停止实时监测"); return; }
         if (!await PrepareAsync()) return;
         try
         {
@@ -127,9 +137,34 @@ public sealed class RecipeExecutionService : IDisposable
         }
     }
 
+    public async Task RunNodeAsync(string nodeName)
+    {
+        if (_monitoring?.IsRunning == true) { _log("[单节点] 请先停止实时监测"); return; }
+        if (!await PrepareAsync(requireImageSource: false)) return;
+        try
+        {
+            await _runner.RunOnceAsync(_pipeline!, $"NODE_{nodeName}_{DateTime.Now:HHmmssfff}",
+                _cameraIoFactory(), _commRuntimeFactory(), debugNodeName: nodeName);
+        }
+        catch (Exception ex)
+        {
+            _log($"[单节点] {nodeName} 失败: {ex.Message}");
+            var error = new PipelineResult { Image = nodeName, Decision = "ERROR", Error = ex.Message, DebugNodeName = nodeName,
+                ProcessedAt = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fff") };
+            error.NodeValues[nodeName] = new() { ["decision"] = "ERROR", ["error"] = ex.Message };
+            Completed?.Invoke(error);
+        }
+    }
+
     /// <summary>连续执行开关：连续运行中则停止；否则准备并启动连续循环（用 StopAsync 终止）。</summary>
     public async Task ToggleContinuousAsync()
     {
+        if (_monitoringStarting || _monitoring?.IsRunning == true) { await StopAsync(); return; }
+        if (_getRecipe()?.Nodes.Any(n => n.Enabled && n.Type == "RealtimeTracking") == true)
+        {
+            await StartMonitoringAsync();
+            return;
+        }
         if (_runner.IsRunning && _runner.IsContinuous)
         {
             await _runner.StopAsync();
@@ -148,7 +183,22 @@ public sealed class RecipeExecutionService : IDisposable
     }
 
     /// <summary>请求停止连续执行并等待循环退出（取消在当前轮结束后生效）。重复调用无副作用。</summary>
-    public Task StopAsync() => _runner.StopAsync();
+    public async Task StopAsync()
+    {
+        if (_monitoringStarting)
+        {
+            _monitorStartCanceled = true;
+            await _monitoringReady.Task.ConfigureAwait(false);
+        }
+        var monitoring = _monitoring;
+        if (monitoring != null)
+        {
+            await monitoring.StopAsync().ConfigureAwait(false);
+            monitoring.Dispose();
+            if (ReferenceEquals(_monitoring, monitoring)) _monitoring = null;
+        }
+        await _runner.StopAsync().ConfigureAwait(false);
+    }
 
     /// <summary>运行时修改某节点参数（对模型节点重载运行时使新值立即生效）。返回是否成功。</summary>
     public bool ApplyNodeParam(string nodeName, string key, string value) =>
@@ -160,9 +210,30 @@ public sealed class RecipeExecutionService : IDisposable
         if (_pipeline == null) return;
         var node = _pipeline.Nodes.FirstOrDefault(n => string.Equals(n.Name, nodeName, StringComparison.OrdinalIgnoreCase));
         if (node == null) return;
+        if (node is VideoSourceNode or MultiObjectTrackingNode or ByteTrackNode or Plugins.PluginNode)
+        {
+            if (IsRunning)
+            {
+                _pipelineDirty = true;
+                _log($"[参数] {nodeName}/{key}: 已记录，停止后下次执行生效");
+                return;
+            }
+            try { _pipeline.ApplyNodeParam(nodeName, key, value); }
+            catch (Exception ex) when (ex is System.IO.InvalidDataException or ArgumentException)
+            {
+                _pipelineDirty = true;
+                _log($"[参数] {nodeName}/{key}: {ex.Message}");
+            }
+            return;
+        }
         if (node is ContourMatchNode && key == "model_dir")
         {
             _pipeline.ApplyNodeParam(nodeName, key, value);
+        }
+        else if (node is YoloNode && key is "execution_provider" or "gpu_device" or "cpu_threads")
+        {
+            _pipelineDirty = true;
+            _log($"[参数] {nodeName}/{key}: 已记录，下次执行重建推理会话后生效");
         }
         else if ((node is PatchCoreNode || node is YoloNode || node is SegNode || node is SemanticSegNode || node is CharRecNode) && key == "model_dir")
         {
@@ -178,13 +249,15 @@ public sealed class RecipeExecutionService : IDisposable
     public void SetNodeEnabled(string nodeName, bool enabled)
     {
         var node = _pipeline?.Nodes.FirstOrDefault(n => string.Equals(n.Name, nodeName, StringComparison.OrdinalIgnoreCase));
-        if (node != null) node.Enabled = enabled;
+        if (node != null) { node.Enabled = enabled; _pipeline?.InvalidateDebugFrom(nodeName); }
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        StopAsync().GetAwaiter().GetResult();
+        _monitoring?.Dispose();
         _runner.Dispose();
         _pipeline?.Dispose();
         _pipeline = null;

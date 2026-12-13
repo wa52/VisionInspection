@@ -578,9 +578,10 @@ public class MeasureTests
         for (var i = 0; i < 50; i++)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            node.Run(img, ctx);
+            var result = node.Run(img, ctx);
             sw.Stop();
             times.Add(sw.Elapsed.TotalMilliseconds);
+            result.OutputImage?.Dispose();
         }
         times.Sort();
         var median = times[times.Count / 2];

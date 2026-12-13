@@ -22,6 +22,9 @@ public sealed class YoloNode : IModelNode
     [
         new ParamDef { Key = "model_dir", Label = "模型目录(best.onnx+classes.txt)", Kind = "folder" },
         new ParamDef { Key = "source", Label = "图像来源", Kind = "nodesource", Default = "@input" },
+        new ParamDef { Key = "execution_provider", Label = "推理后端", Kind = "choice", Default = "CPU", Choices = ["CPU", "DirectML"] },
+        new ParamDef { Key = "gpu_device", Label = "GPU设备编号", Kind = "int", Default = "0" },
+        new ParamDef { Key = "cpu_threads", Label = "CPU线程数(0为自动)", Kind = "int", Default = "0" },
         new ParamDef { Key = "decision_mode", Label = "判定模式", Kind = "choice", Default = DecisionDetectNg, Choices = [DecisionDetectNg, DecisionMissingNg] },
         new ParamDef { Key = "crop_dir", Label = "检测框切图保存目录(可选·按OK/NG分目录)", Kind = "folder", Default = "" },
         new ParamDef { Key = "save_mode", Label = "检测框切图保存类型", Kind = "choice", Default = "全部", Choices = ["全部", "仅OK", "仅NG", "不保存"] },
@@ -36,10 +39,14 @@ public sealed class YoloNode : IModelNode
     private int _inputW = 640;
     private int _inputH = 640;
     private int _channels; // 模型输出通道数 4+nc
+    private bool _endToEnd;
     private readonly Dictionary<string, string> _params = new()
     {
         ["model_dir"] = "",
         ["source"] = "@input",
+        ["execution_provider"] = "CPU",
+        ["gpu_device"] = "0",
+        ["cpu_threads"] = "0",
         ["iou"] = "0.45",
         ["decision_mode"] = DecisionDetectNg,
         ["crop_dir"] = "",
@@ -79,10 +86,10 @@ public sealed class YoloNode : IModelNode
 
     public void SetParam(string key, string value)
     {
-        var oldModelDir = _params.GetValueOrDefault("model_dir");
+        var previous = _params.GetValueOrDefault(key);
         _params[key] = value;
-        // 只有模型目录变化才需要重载会话；conf/iou/类别/ROI/切图目录热生效
-        if (key == "model_dir" && value != oldModelDir)
+        // 会话级配置改变后重建；阈值、ROI 和存图设置仍可热生效。
+        if (key is "model_dir" or "execution_provider" or "gpu_device" or "cpu_threads" && value != previous)
         {
             _session?.Dispose();
             _session = null;
@@ -114,7 +121,10 @@ public sealed class YoloNode : IModelNode
             .ToList();
 
         var onnxPath = Path.Combine(ResolvedModelDir, "best.onnx");
-        _session = new InferenceSession(onnxPath, CreateSessionOptions());
+        using var sessionOptions = CreateSessionOptions();
+        _session = new InferenceSession(onnxPath, sessionOptions);
+        Log?.Invoke($"[推理后端] {Name}: {_params["execution_provider"]}, GPU设备={_params["gpu_device"]}, CPU线程={_params["cpu_threads"]}");
+        _endToEnd = bool.TryParse(_session.ModelMetadata.CustomMetadataMap.GetValueOrDefault("end2end"), out var endToEnd) && endToEnd;
         inputName = _session.InputMetadata.First().Key;
 
         // 输入尺寸从模型元数据读取（默认 640）
@@ -129,11 +139,34 @@ public sealed class YoloNode : IModelNode
 
     private string inputName = "images";
 
-    private static SessionOptions CreateSessionOptions()
+    private SessionOptions CreateSessionOptions()
     {
         var opt = new SessionOptions();
-        opt.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
-        return opt;
+        try
+        {
+            opt.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
+            if (!int.TryParse(_params["cpu_threads"], out var threads) || threads < 0 || threads > 256)
+                throw new ArgumentException("CPU线程数必须为0至256的整数。");
+            if (threads > 0) opt.IntraOpNumThreads = threads;
+            switch (_params["execution_provider"])
+            {
+                case "CPU": break;
+                case "DirectML":
+                    if (!int.TryParse(_params["gpu_device"], out var device) || device < 0)
+                        throw new ArgumentException("GPU设备编号必须是非负整数。");
+                    opt.EnableMemoryPattern = false;
+                    opt.ExecutionMode = ExecutionMode.ORT_SEQUENTIAL;
+                    opt.AppendExecutionProvider_DML(device);
+                    break;
+                default: throw new ArgumentException("未知推理后端，请选择CPU或DirectML。");
+            }
+            return opt;
+        }
+        catch
+        {
+            opt.Dispose();
+            throw;
+        }
     }
 
     private string ClassName(int index) =>
@@ -248,6 +281,19 @@ public sealed class YoloNode : IModelNode
         }
         nodeResult.Values["count"] = triggered.Count.ToString();
         nodeResult.Values["det_all"] = detections.Count.ToString();
+        var observeItems = metas.Count(m => m.Enabled && !NodeRois.Judges(m));
+        var judgingItems = metas.Count(NodeRois.Judges);
+        var mode = _params.GetValueOrDefault("decision_mode")?.Trim() == DecisionMissingNg ? DecisionMissingNg : DecisionDetectNg;
+        nodeResult.Values["decision_mode"] = mode;
+        nodeResult.Values["judging_items"] = judgingItems.ToString();
+        nodeResult.Values["observe_items"] = observeItems.ToString();
+        nodeResult.Values["decision_reason"] = $"{mode}：总检出 {detections.Count}，参与判定 {triggered.Count}，判定项 {judgingItems}，仅观察项 {observeItems} → {decision}";
+        // 通用跟踪节点读取所有候选框；不依赖工业 OK/NG 语义和 ROI 触发集合。
+        nodeResult.Values["detections_json"] = System.Text.Json.JsonSerializer.Serialize(detections);
+        nodeResult.Values["model_classes_json"] = System.Text.Json.JsonSerializer.Serialize(_classNames);
+        if (ctx.Results.TryGetValue(source, out var sourceResult))
+            foreach (var key in new[] { "stream_id", "frame_index", "timestamp_ms", "fps" })
+                if (sourceResult.Values.TryGetValue(key, out var metadata)) nodeResult.Values[key] = metadata;
         nodeResult.Values["classes"] = string.Join(",", triggered.Select(d => d.Class).Distinct());
         nodeResult.Values["max_conf"] = triggered.Count > 0 ? triggered.Max(d => d.Conf).ToString("F3") : "0.000";
         foreach (var (name, n) in perRoiCounts)
@@ -361,7 +407,7 @@ public sealed class YoloNode : IModelNode
     }
 
     /// <summary>单张 3 通道 BGR 图推理（letterbox → ONNX → 后处理 → 源图坐标）；conf 由调用方传（检测项级阈值）。</summary>
-    private List<YoloDetection> Detect(Mat bgr3, float conf)
+    internal List<YoloDetection> Detect(Mat bgr3, float conf)
     {
         var (scale, dx, dy) = YoloPostprocess.LetterboxFit(bgr3.Width, bgr3.Height, _inputW, _inputH);
 
@@ -379,34 +425,25 @@ public sealed class YoloNode : IModelNode
         using var floatMat = new Mat();
         rgb.ConvertTo(floatMat, MatType.CV_32FC3, 1.0 / 255.0);
 
-        // CHW
-        Cv2.Split(floatMat, out var channels);
-        var tensor = new DenseTensor<float>([1, 3, _inputH, _inputW]);
-        for (var c = 0; c < 3; c++)
-        {
-            if (channels[c].GetArray(out float[] plane))
-            {
-                for (var i = 0; i < plane.Length; i++)
-                {
-                    tensor[0, c, i / _inputW, i % _inputW] = plane[i];
-                }
-            }
-            channels[c].Dispose();
-        }
+        var tensor = PackChw(floatMat);
 
         using var results = _session!.Run(new[] { NamedOnnxValue.CreateFromTensor(inputName, tensor) });
         var first = results.First();
         var output = first.AsTensor<float>();
+        if (output.Dimensions.Length != 3 || output.Dimensions[0] != 1)
+            throw new InvalidDataException("YOLO 输出必须是 batch=1 的三维检测张量。");
+        if (_endToEnd)
+        {
+            if (output.Dimensions[2] != 6) throw new InvalidDataException("端到端检测模型输出必须为 [1,N,6]。");
+            return YoloPostprocess.ParseEndToEnd(output.ToArray(), conf, _classNames.Count).Select(b =>
+            {
+                var (x, y, w, h) = YoloPostprocess.MapToSource(b.Cx, b.Cy, b.W, b.H, scale, dx, dy);
+                return new YoloDetection(b.ClassIndex, ClassName(b.ClassIndex), b.Conf, x, y, w, h);
+            }).ToList();
+        }
         var ch = output.Dimensions[1];
         var n = output.Dimensions[2];
-        var data = new float[ch * n];
-        for (var c = 0; c < ch; c++)
-        {
-            for (var i = 0; i < n; i++)
-            {
-                data[c * n + i] = output[0, c, i];
-            }
-        }
+        var data = output.ToArray();
 
         var iou = ParseFloat(_params.GetValueOrDefault("iou"), 0.45f);
         var boxes = YoloPostprocess.ParseAndNms(data, ch, n, conf, iou);
@@ -416,6 +453,29 @@ public sealed class YoloNode : IModelNode
             var (scx, scy, sw, sh) = YoloPostprocess.MapToSource(b.Cx, b.Cy, b.W, b.H, scale, dx, dy);
             return new YoloDetection(b.ClassIndex, ClassName(b.ClassIndex), b.Conf, scx, scy, sw, sh);
         }).ToList();
+    }
+
+    internal static DenseTensor<float> PackChw(Mat rgbFloat)
+    {
+        if (rgbFloat.Empty() || rgbFloat.Type() != MatType.CV_32FC3)
+            throw new ArgumentException("CHW输入必须为非空三通道浮点图像。");
+        Cv2.Split(rgbFloat, out var channels);
+        try
+        {
+            var area = checked(rgbFloat.Rows * rgbFloat.Cols);
+            var tensor = new DenseTensor<float>([1, 3, rgbFloat.Rows, rgbFloat.Cols]);
+            for (var c = 0; c < 3; c++)
+            {
+                if (!channels[c].GetArray(out float[] plane) || plane.Length != area)
+                    throw new InvalidDataException("无法读取完整的模型输入通道。");
+                plane.AsSpan().CopyTo(tensor.Buffer.Span.Slice(c * area, area));
+            }
+            return tensor;
+        }
+        finally
+        {
+            foreach (var channel in channels) channel.Dispose();
+        }
     }
 
     private static float ParseFloat(string? raw, float fallback) =>

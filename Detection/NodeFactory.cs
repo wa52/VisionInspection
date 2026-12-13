@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using VisionInspection.Models;
+using VisionInspection.Plugins;
 
 namespace VisionInspection.Detection;
 
@@ -10,6 +11,7 @@ public static class NodeFactory
 
     static NodeFactory()
     {
+        Register("RealtimeTracking", (name, init) => new RealtimeTrackingNode(name, init));
         Register("PatchCore", (name, init) => new PatchCoreNode(name, init));
         // 条件检测节点：Rules 由 Pipeline 从 RecipeNode.Rules 注入
         Register("Decision", (name, init) => new DecisionNode(name, log: null));
@@ -21,6 +23,9 @@ public static class NodeFactory
         Register("OverlayDisplay", (name, init) => new OverlayDisplayNode(name, init));
         // 图像源节点（相机/图像文件，作为流程图像源）
         Register("ImageSource", (name, init) => new ImageSourceNode(name, init));
+        Register("VideoSource", (name, init) => new VideoSourceNode(name, init));
+        Register("MultiObjectTracking", (name, init) => new MultiObjectTrackingNode(name, init));
+        Register("ByteTrack", (name, init) => new ByteTrackNode(name, init));
         // 图像二值化节点（可调阈值/类型/Otsu）
         Register("Binarize", (name, init) => new BinarizeNode(name, init));
         // 几何变换节点（缩放/旋转/翻转）
@@ -62,14 +67,18 @@ public static class NodeFactory
         Register("LineCircleMeasure", (name, init) => new LineCircleMeasureNode(name, init));
         Register("CircleCircleMeasure", (name, init) => new CircleCircleMeasureNode(name, init));
         Register("PointCircleMeasure", (name, init) => new PointCircleMeasureNode(name, init));
+        ReloadPlugins();
     }
 
     public static void Register(string type, Func<string, Dictionary<string, string>?, IModelNode> factory)
         => _registry[type] = factory;
 
-    public static bool IsRegistered(string type) => _registry.ContainsKey(type);
+    public static bool IsRegistered(string type) => _registry.ContainsKey(type) || PluginDescriptor(type) != null;
 
-    public static IEnumerable<string> RegisteredTypes => _registry.Keys;
+    public static IEnumerable<string> RegisteredTypes => _registry.Keys.Concat(PluginCatalog.Default.Registrations.Select(r => r.Descriptor.TypeId));
+    public static PluginNodeDescriptor? PluginDescriptor(string type) => PluginCatalog.Default.Find(type)?.Descriptor;
+    public static void ReloadPlugins(Action<string>? log = null) => PluginCatalog.Default.Reload(PluginCatalog.DefaultDirectory, _registry.Keys,
+        log ?? (message => Services.AppLog.Info(message)));
 
     /// <summary>创建节点；未知类型抛异常。旧类型映射：ImageLoad→ImageSource，OCR（占位）→CharRec（字符识别）。</summary>
     public static IModelNode Create(string type, string name, Dictionary<string, string>? init = null)
@@ -86,6 +95,8 @@ public static class NodeFactory
 
         if (!_registry.TryGetValue(type, out var factory))
         {
+            var plugin = PluginCatalog.Default.Create(type, name, init);
+            if (plugin != null) return plugin;
             throw new NotSupportedException($"未注册的模型类型: {type}（可用: {string.Join(", ", _registry.Keys)}）");
         }
         return factory(name, init);
@@ -94,7 +105,10 @@ public static class NodeFactory
     /// <summary>从 Recipe 节点定义构建运行时节点。</summary>
     public static IModelNode FromRecipeNode(RecipeNode rn)
     {
-        var node = Create(rn.Type, rn.Name, rn.Params);
+        IModelNode node;
+        try { node = Create(rn.Type, rn.Name, rn.Params); }
+        catch (Exception ex) when (ex is NotSupportedException || PluginDescriptor(rn.Type) != null)
+        { node = new MissingPluginNode(rn.Type, rn.Name, new(rn.Params), ex.GetBaseException().Message); }
         node.Enabled = rn.Enabled;
         return node;
     }

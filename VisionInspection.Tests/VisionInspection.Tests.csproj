@@ -17,6 +17,17 @@
 
   <ItemGroup>
     <ProjectReference Include="..\VisionInspection.csproj" />
+    <ProjectReference Include="..\Modules\Football\VisionInspection.Football.csproj" />
+    <ProjectReference Include="PluginFixtures\PluginFixture.csproj" ReferenceOutputAssembly="false" />
+    <Compile Remove="PluginFixtures\**" />
   </ItemGroup>
+  <Target Name="CopyTestPlugins" AfterTargets="Build">
+    <ItemGroup><TestPlugin Include="..\bin\$(Configuration)\net8.0-windows\plugins\**\*" /></ItemGroup>
+    <Copy SourceFiles="@(TestPlugin)" DestinationFiles="@(TestPlugin->'$(TargetDir)plugins\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <PluginFixture Include="PluginFixtures\bin\$(Configuration)\net8.0-windows\VisionInspection.PluginFixture.dll;PluginFixtures\plugin.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PluginFixture)" DestinationFolder="$(TargetDir)TestPluginFixtures" SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

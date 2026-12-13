@@ -12,6 +12,27 @@ namespace VisionInspection.Tests;
 /// </summary>
 public class RecipeExecutionServiceTests : IDisposable
 {
+    [Fact]
+    public async Task PluginReload_CannotDisposePipelineDuringPreparation()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var finish = new ManualResetEventSlim();
+        var type = "preparing_" + Guid.NewGuid().ToString("N");
+        NodeFactory.Register(type, (name, init) => { started.TrySetResult(); finish.Wait(TimeSpan.FromSeconds(10)); return new YoloNode(name); });
+        var recipe = new Recipe { Nodes = [new() { Name = "loading", Type = type, Enabled = false }] };
+        using var service = CreateService(recipe);
+        var preparing = service.PrepareAsync(requireImageSource: false);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(service.IsPreparing);
+            Assert.Throws<InvalidOperationException>(service.ReleaseIdlePipeline);
+        }
+        finally { finish.Set(); }
+        Assert.True(await preparing); Assert.False(service.IsPreparing);
+        service.ReleaseIdlePipeline(); Assert.Null(service.CurrentPipeline);
+    }
+
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "svi_exec_" + Guid.NewGuid().ToString("N"));
     private readonly List<string> _logs = new();
 
@@ -154,6 +175,27 @@ public class RecipeExecutionServiceTests : IDisposable
         svc.HotApplyParam("02 二值化", "threshold", "64");
         Assert.Same(first, svc.CurrentPipeline); // 非模型目录参数：热更不重建
         Assert.Equal("64", first!.Nodes.First(n => n.Name == "02 二值化").Params.GetValueOrDefault("threshold"));
+    }
+
+    [Theory]
+    [InlineData("execution_provider", "DirectML")]
+    [InlineData("gpu_device", "1")]
+    [InlineData("cpu_threads", "4")]
+    public async Task YoloSessionSettings_DeferUntilPipelineRebuild(string key, string value)
+    {
+        var recipe = RecipeWithImageSource(CreateImageDir());
+        recipe.Nodes.Add(new RecipeNode { Name = "YOLO", Type = "YOLO", Enabled = false });
+        using var svc = CreateService(recipe);
+        svc.Completed += r => { foreach (var image in r.NodeImages.Values.Distinct()) image.Dispose(); };
+        await svc.RunOnceAsync();
+        var first = svc.CurrentPipeline!;
+        var oldValue = first.Nodes.Single(n => n.Name == "YOLO").Params[key];
+        recipe.Nodes[^1].Params[key] = value;
+        svc.HotApplyParam("YOLO", key, value);
+        Assert.Equal(oldValue, first.Nodes.Single(n => n.Name == "YOLO").Params[key]);
+        await svc.RunOnceAsync();
+        Assert.NotSame(first, svc.CurrentPipeline);
+        Assert.Equal(value, svc.CurrentPipeline!.Nodes.Single(n => n.Name == "YOLO").Params[key]);
     }
 
     [Fact]

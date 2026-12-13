@@ -7,12 +7,98 @@ namespace VisionInspection.Tests;
 /// <summary>YoloPostprocess 纯逻辑单测 + YoloNode 真实 ONNX 冒烟测试（模型缺失时静默跳过）。</summary>
 public class YoloNodeTests
 {
+    [Theory]
+    [InlineData(YoloNode.DecisionDetectNg, "", "NG", "检出即NG")]
+    [InlineData(YoloNode.DecisionMissingNg, "", "OK", "缺失即NG")]
+    [InlineData(YoloNode.DecisionDetectNg, "仅观察", "OK", "仅观察")]
+    public void RealVideo_JudgementModeAndObservationOverrideAreExplicit(string mode, string judge, string expected, string reason)
+    {
+        var video = Path.GetFullPath(Path.Combine(ModelDir, "..", "0bfacc_0.mp4"));
+        if (!ModelExists || !File.Exists(video)) return;
+        using var capture = new VideoCapture(video);
+        capture.Set(VideoCaptureProperties.PosFrames, 100);
+        using var image = new Mat(); Assert.True(capture.Read(image));
+        using var node = new YoloNode("YOLO", new() { ["model_dir"] = ModelDir, ["source"] = "source", ["decision_mode"] = mode,
+            ["save_mode"] = "不保存", ["own_rois"] = NodeRois.SerializeOwnFull([new RoiItem("all", new RoiRect(.5, .5, 1, 1, 0), new RoiMeta(Judge: judge, Threshold: "0.25"))]) });
+        node.EnsureLoaded(Path.GetTempPath());
+        using var empty = new Mat(); var ctx = new PipelineRunContext(empty); ctx.Images["source"] = image;
+        var output = node.Run(empty, ctx); using var preview = output.OutputImage;
+        Assert.True(int.Parse(output.Values["det_all"]) > 0);
+        Assert.Equal(expected, output.Decision);
+        Assert.Contains(reason, output.Values["decision_reason"]);
+    }
+
+    [Fact]
+    public void FootballPipeline_DoesNotOverwriteYoloNgWithDownstreamOk()
+    {
+        var video = Path.GetFullPath(Path.Combine(ModelDir, "..", "0bfacc_0.mp4"));
+        if (!ModelExists || !File.Exists(video)) return;
+        var recipe = new VisionInspection.Models.Recipe { BaseDir = Path.GetTempPath(), Nodes = {
+            new() { Name = "video", Type = "VideoSource", Params = new() { ["path"] = video, ["start_frame"] = "100" } },
+            new() { Name = "YOLO", Type = "YOLO", Params = new() { ["source"] = "video", ["model_dir"] = ModelDir,
+                ["decision_mode"] = YoloNode.DecisionDetectNg, ["own_rois"] = "all;0.5,0.5,1,1,0;t=0.25,s=0", ["save_mode"] = "不保存" } },
+            new() { Name = "track", Type = "ByteTrack", Params = new() { ["source"] = "YOLO" } },
+            new() { Name = "football", Type = "FootballAnalysis", Params = new() { ["source"] = "track" } } } };
+        using var pipeline = new Pipeline(recipe); using var empty = new Mat();
+        var result = pipeline.Run(empty, "regression");
+        try
+        {
+            Assert.Equal("NG", result.NodeValues["YOLO"]["decision"]);
+            Assert.Equal("OK", result.NodeValues["football"]["decision"]);
+            Assert.Equal("NG", result.Decision);
+        }
+        finally { foreach (var image in result.NodeImages.Values.Distinct()) image.Dispose(); }
+    }
+
+    [Fact]
+    public void PackChw_PreservesChannelOrderAndNonContiguousCrop()
+    {
+        using var image = new Mat(3, 4, MatType.CV_32FC3);
+        for (var y = 0; y < image.Rows; y++)
+            for (var x = 0; x < image.Cols; x++)
+                image.Set(y, x, new Vec3f(y * 100 + x, y * 100 + x + 10, y * 100 + x + 20));
+        using var crop = new Mat(image, new Rect(1, 0, 2, 3));
+        var tensor = YoloNode.PackChw(crop);
+        for (var y = 0; y < crop.Rows; y++)
+            for (var x = 0; x < crop.Cols; x++)
+                for (var c = 0; c < 3; c++)
+                    Assert.Equal(crop.At<Vec3f>(y, x)[c], tensor[0, c, y, x]);
+        using var invalid = new Mat(2, 2, MatType.CV_8UC3);
+        Assert.Throws<ArgumentException>(() => YoloNode.PackChw(invalid));
+    }
+
+    [Fact]
+    public void RuntimeSettings_AreMetadataDrivenAndPersistInParameters()
+    {
+        using var node = new YoloNode("test");
+        Assert.Equal("CPU", node.Params["execution_provider"]);
+        node.SetParam("execution_provider", "DirectML");
+        node.SetParam("gpu_device", "1");
+        node.SetParam("cpu_threads", "4");
+        using var restored = new YoloNode("restored", node.Params.ToDictionary(p => p.Key, p => p.Value));
+        Assert.Equal("DirectML", restored.Params["execution_provider"]);
+        Assert.Equal("1", restored.Params["gpu_device"]);
+        Assert.Equal("4", restored.Params["cpu_threads"]);
+        Assert.Contains(node.ParamDefs, p => p.Key == "execution_provider" && p.Choices!.Contains("DirectML"));
+    }
+
     private static readonly string ModelDir = Environment.GetEnvironmentVariable("VISION_INSPECTION_YOLO_MODEL_DIR")
         ?? Path.Combine(AppContext.BaseDirectory, "test-data", "yolo");
     private static bool ModelExists =>
         File.Exists(Path.Combine(ModelDir, "best.onnx")) && File.Exists(Path.Combine(ModelDir, "classes.txt"));
 
     // ===== 后处理纯逻辑 =====
+
+    [Fact]
+    public void EndToEnd_ParsesXyxyAndRejectsInvalidClassOrCoordinates()
+    {
+        float[] output = [10, 20, 30, 60, .9f, 1, 10, 20, 30, 60, .1f, 0,
+            10, 20, 30, 60, .9f, 2, float.NaN, 20, 30, 60, .9f, 0];
+        var box = Assert.Single(YoloPostprocess.ParseEndToEnd(output, .25f, 2));
+        Assert.Equal(20, box.Cx); Assert.Equal(40, box.Cy);
+        Assert.Equal(20, box.W); Assert.Equal(40, box.H); Assert.Equal(1, box.ClassIndex);
+        Assert.Throws<ArgumentException>(() => YoloPostprocess.ParseEndToEnd([1], .25f, 2));
+    }
 
     [Fact]
     public void LetterboxFit_ScaleAndPadding()
@@ -105,8 +191,10 @@ public class YoloNodeTests
 
     // ===== YoloNode 冒烟（真实 ONNX）=====
 
-    [Fact]
-    public void YoloNode_Runs_InferencePipeline()
+    [Theory]
+    [InlineData("CPU")]
+    [InlineData("DirectML")]
+    public void YoloNode_Runs_InferencePipeline(string provider)
     {
         if (!ModelExists) return;
 
@@ -121,10 +209,14 @@ public class YoloNodeTests
             ["model_dir"] = ModelDir,
             ["source"] = "01 图像源",
             ["conf"] = "0.25",
+            ["execution_provider"] = provider,
+            ["own_rois"] = "全场;0.5,0.5,1,1,0;d=仅观察,t=0.25,s=0",
+            ["save_mode"] = "不保存",
         });
         node.EnsureLoaded(Path.GetTempPath());
 
         var nr = node.Run(input, ctx);
+        using var output = nr.OutputImage;
         Assert.True(nr.Values.ContainsKey("count"));
         Assert.True(nr.Values.ContainsKey("det_all"));
         Assert.Contains(nr.Decision, new[] { "OK", "NG" });
