@@ -1245,23 +1245,11 @@ public partial class MainWindow
 	private void AddAnnotationLabel(string? text, Brush brush, double x, double y)
 	{
 		if (string.IsNullOrEmpty(text)) return;
-		// Labels are anchored to their shape, but move vertically when a nearby label already occupies the slot.
-		var width = Math.Min(Math.Max(24.0, text.Length * 11.0 + 4.0), Math.Max(24.0, RoiCanvas.ActualWidth));
-		var height = 17.0;
-		var left = Math.Clamp(x, 0.0, Math.Max(0.0, RoiCanvas.ActualWidth - width));
-		var top = Math.Clamp(y - 15.0, 0.0, Math.Max(0.0, RoiCanvas.ActualHeight - height));
-		var candidate = new System.Windows.Rect(left, top, width, height);
-		for (var attempt = 0; attempt < 32 && _annotationLabelBounds.Any(r => r.IntersectsWith(candidate)); attempt++)
-		{
-			top += height + 2.0;
-			if (top + height > RoiCanvas.ActualHeight)
-			{
-				top = Math.Max(0.0, y - 15.0) - (attempt + 1) * (height + 2.0);
-				top = Math.Clamp(top, 0.0, Math.Max(0.0, RoiCanvas.ActualHeight - height));
-			}
-			candidate = new System.Windows.Rect(left, top, width, height);
-		}
-		_annotationLabelBounds.Add(candidate);
+		var image = DisplayedImageSize;
+		if (image == null) return;
+		var (scale, ox, oy) = RoiGeometry.UniformFit(image.Value.Item1, image.Value.Item2, RoiCanvas.ActualWidth, RoiCanvas.ActualHeight);
+		if (scale <= 0) return;
+		var bounds = new System.Windows.Rect(ox, oy, image.Value.Item1 * scale, image.Value.Item2 * scale);
 		TextBlock label = new TextBlock
 		{
 			Text = text,
@@ -1269,8 +1257,19 @@ public partial class MainWindow
 			Foreground = brush,
 			Background = new SolidColorBrush(Color.FromArgb(140, 0, 0, 0)),
 			Padding = new Thickness(1.0, 0.0, 1.0, 0.0),
+			MaxWidth = bounds.Width,
+			TextTrimming = TextTrimming.CharacterEllipsis,
 			IsHitTestVisible = false
 		};
+		label.Measure(new System.Windows.Size(bounds.Width, bounds.Height));
+		var candidate = AnnotationLabelLayout.Place(new Point(x, y), label.DesiredSize, bounds, _annotationLabelBounds);
+		if (candidate.IsEmpty) return;
+		_annotationLabelBounds.Add(candidate);
+		var endX = Math.Clamp(x, candidate.Left, candidate.Right);
+		var endY = Math.Clamp(y, candidate.Top, candidate.Bottom);
+		if (Math.Abs(endX - x) + Math.Abs(endY - y) > 8)
+			RoiCanvas.Children.Add(new Line { X1 = x, Y1 = y, X2 = endX, Y2 = endY,
+				Stroke = brush, StrokeThickness = 0.7, IsHitTestVisible = false });
 		Canvas.SetLeft(label, candidate.Left);
 		Canvas.SetTop(label, candidate.Top);
 		RoiCanvas.Children.Add(label);

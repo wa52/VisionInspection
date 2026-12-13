@@ -183,11 +183,15 @@ public partial class MainWindow : WpfWindow
 		["SaveImage"] = "输出图像",
 		["OverlayDisplay"] = "叠加显示",
 		["ImageSource"] = "图像源",
+		["VideoSource"] = "视频源",
+		["MultiObjectTracking"] = "多目标跟踪",
+		["ByteTrack"] = "ByteTrack跟踪",
 		["Binarize"] = "图像二值化",
 		["Geometry"] = "几何变换",
 		["ColorTransform"] = "颜色变换",
 		["CameraIo"] = "相机IO通信",
 		["YOLO"] = "目标检测",
+		["RealtimeTracking"] = "实时监测与跟踪",
 		["Seg"] = "实例分割",
 		["SemanticSeg"] = "语义分割",
 		["ContourMatch"] = "轮廓匹配",
@@ -248,6 +252,12 @@ public partial class MainWindow : WpfWindow
 			}, Array.Empty<object>());
 		};
 		_execution.Completed += OnRunnerCompleted;
+		_execution.Monitored += ReceiveTrackingPreview;
+		_execution.StateChanged += _ => Dispatcher.BeginInvoke(async () =>
+		{
+			_trackingWindow?.SetRunning(_execution.IsRunning);
+			if (!_execution.IsRunning) await ReleaseTrackingCameraAsync();
+		});
 		_execution.Failed += delegate(string msg)
 		{
 			AppendLog("[执行] " + msg);
@@ -258,7 +268,9 @@ public partial class MainWindow : WpfWindow
 		};
 		_renderTimer.Tick += delegate
 		{
+			FlushUiLogs();
 			RenderPendingResult();
+			RenderTrackingPreview();
 			EnsureTriggerDrivenState();
 		};
 		_renderTimer.Start();
@@ -308,10 +320,8 @@ public partial class MainWindow : WpfWindow
 			AppendLogOnUiThread(line);
 			return;
 		}
-		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
-		{
-			AppendLogOnUiThread(line);
-		}, Array.Empty<object>());
+		_pendingUiLogs.Enqueue(line);
+		while (_pendingUiLogs.Count > 1000) _pendingUiLogs.TryDequeue(out _);
 	}
 
 	private void AppendLogOnUiThread(string line)
@@ -337,6 +347,13 @@ public partial class MainWindow : WpfWindow
 
 	private void Window_Closed(object? sender, EventArgs e)
 	{
+		_trackingWindow?.Close();
+		_execution.Dispose();
+		lock (_trackingPreviewGate)
+		{
+			if (_trackingPreview != null) Production.RealtimeMonitoringRunner.Release(_trackingPreview);
+			_trackingPreview = null;
+		}
 		// 硬触发驱动检测最先停止（订阅了相机事件，必须先于相机释放）。
 		try
 		{

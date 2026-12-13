@@ -102,6 +102,12 @@ public partial class MainWindow
 
 	private void OnRunnerCompleted(PipelineResult result)
 	{
+		if (result.EndOfStream)
+		{
+			PendingResultQueue.DisposeSkipped(result);
+			AppendLog("[视频源] 播放结束，保留最后一帧检测结果");
+			return;
+		}
 		var skipped = _pendingQueue.Publish(result);
 		if (skipped == null)
 		{
@@ -155,13 +161,15 @@ public partial class MainWindow
 		{
 			ResultGrid.Items.RemoveAt(ResultGrid.Items.Count - 1);
 		}
-		ViewModel.FinalDecision = result.Decision;
+		var footballExecution = Plugins.NodePresentation.IsExecutionOnly(_recipe, result);
+		ViewModel.FinalDecision = footballExecution ? Plugins.NodePresentation.StatusText(result) : result.Decision;
+		VerdictScopeText.Text = footballExecution ? "执行状态" : result.DebugNodeName == null ? "最终判定" : "调试判定";
 		TextBlock finalVerdictText = FinalVerdictText;
 		string decision = result.Decision;
 		if (1 == 0)
 		{
 		}
-		Brush foreground = ((decision == "OK") ? (Brush)FindResource("OkBrush") : ((!(decision == "NG")) ? (Brush)FindResource("WarnBrush") : (Brush)FindResource("NgBrush")));
+		Brush foreground = (Brush)FindResource(decision == "OK" ? "OkBrush" : decision is "NG" or "ERROR" ? "NgBrush" : "WarnBrush");
 		if (1 == 0)
 		{
 		}
@@ -198,6 +206,7 @@ public partial class MainWindow
 		}
 		RenderRoiOverlay();
 		RefreshStatusPanel();
+		UpdateStatePanel();
 	}
 
 	/// <summary>切换方案时清理上一套方案的执行结果，避免旧结果与新流程混显。</summary>
@@ -217,12 +226,14 @@ public partial class MainWindow
 		ResultImage.Source = null;
 		ResultCaption.Text = "暂无检测结果";
 		ViewModel.FinalDecision = "待机";
+		VerdictScopeText.Text = "最终判定";
 		FinalVerdictText.Foreground = (Brush)FindResource("MutedTextBrush");
 		if (_thumbStripVisible)
 		{
 			RefreshThumbStrip();
 		}
 		RefreshStatusPanel();
+		UpdateStatePanel();
 	}
 
 	private void BtnThumbToggle_Click(object sender, RoutedEventArgs e)
@@ -346,10 +357,18 @@ public partial class MainWindow
 				break;
 			}
 		}
+		else if (_debugNodeInProgress != null)
+		{
+			text = "单节点调试: " + _debugNodeInProgress;
+			text2 = "调试中";
+			fill = Brushes.Orange;
+		}
 		else if (!_execution.IsRunning)
 		{
 			SolidColorBrush gray = Brushes.Gray;
-			text = "未执行";
+			text = _latestResult == null ? "未执行" : Plugins.NodePresentation.IsExecutionOnly(_recipe, _latestResult)
+				? "节点流程: " + Plugins.NodePresentation.StatusText(_latestResult)
+				: _latestResult.DebugNodeName is { } debugName ? $"调试 {debugName}: {_latestResult.Decision}" : $"上次检测: {_latestResult.Decision}";
 			text2 = "空闲";
 			fill = gray;
 		}
@@ -369,13 +388,20 @@ public partial class MainWindow
 
 	private void UpdateButtonState()
 	{
-		bool flag6 = _execution.IsRunning;
+		bool flag6 = _execution.IsRunning || _debugNodeInProgress != null;
 		bool flag7 = _execution.IsContinuous;
+		if (BtnRunNode != null)
+		{
+			BtnRunNode.IsEnabled = SelectedRecipeNode?.Enabled == true && !flag6 && !IsTriggerDriven;
+			BtnRunNode.ToolTip = SelectedRecipeNode == null ? "运行选中节点" : "运行选中节点：" + SelectedRecipeNode.Name;
+		}
 		BtnAddNode.IsEnabled = !IsTriggerDriven;
 		bool isEnabled = _recipe != null && HasEnabledImageSource() && !flag6 && !IsTriggerDriven;
 		BtnRunOnce.IsEnabled = isEnabled;
 		if (flag7)
 		{
+			RunContinuousLabel.Text = "停止执行";
+			System.Windows.Automation.AutomationProperties.SetName(BtnRunContinuous, "停止执行");
 			RunContinuousIcon.Data = Geometry.Parse(IconStopData);
 			BtnRunContinuous.Background = (Brush)FindResource("NgSoftBrush");
 			BtnRunContinuous.BorderBrush = (Brush)FindResource("NgBrush");
@@ -385,6 +411,8 @@ public partial class MainWindow
 		}
 		else
 		{
+			RunContinuousLabel.Text = "连续执行";
+			System.Windows.Automation.AutomationProperties.SetName(BtnRunContinuous, "连续执行");
 			RunContinuousIcon.Data = Geometry.Parse(IconContinuousData);
 			BtnRunContinuous.Background = (Brush)FindResource("AccentBrush");
 			BtnRunContinuous.BorderBrush = (Brush)FindResource("AccentHoverBrush");
@@ -403,7 +431,7 @@ public partial class MainWindow
 			if (flag)
 			{
 				string type = n.Type;
-				bool flag2 = ((type == "ImageSource" || type == "ImageLoad") ? true : false);
+                bool flag2 = type is "ImageSource" or "ImageLoad" or "VideoSource";
 				flag = flag2;
 			}
 			return flag;
@@ -412,116 +440,12 @@ public partial class MainWindow
 
 	private void RefreshStatusPanel()
 	{
-		InspectorPanel.Children.Clear();
-		InspectorPanel.Children.Add(new TextBlock
-		{
-			Text = "节点状态",
-			FontWeight = FontWeights.Bold,
-			FontSize = 14.0,
-			Margin = new Thickness(0.0, 0.0, 0.0, 8.0)
-		});
-		if (_latestResult != null)
-		{
-			string decision = _latestResult.Decision;
-			if (1 == 0)
-			{
-			}
-			Brush brush = ((decision == "OK") ? ((Brush)FindResource("OkBrush")) : ((!(decision == "NG")) ? Brushes.Orange : ((Brush)FindResource("NgBrush"))));
-			if (1 == 0)
-			{
-			}
-			Brush foreground = brush;
-			InspectorPanel.Children.Add(new TextBlock
-			{
-				Text = "最终判定: " + _latestResult.Decision,
-				FontWeight = FontWeights.Bold,
-				FontSize = 16.0,
-				Foreground = foreground,
-				Margin = new Thickness(0.0, 0.0, 0.0, 4.0)
-			});
-			if (_latestResult.Error != null)
-			{
-				InspectorPanel.Children.Add(new TextBlock
-				{
-					Text = "执行错误: " + _latestResult.Error,
-					TextWrapping = TextWrapping.Wrap,
-					Foreground = (Brush)FindResource("NgBrush"),
-					FontSize = 11.0,
-					Margin = new Thickness(0.0, 0.0, 0.0, 6.0)
-				});
-			}
-		}
-		if (CheckCropRoiMismatch())
-		{
-			InspectorPanel.Children.Add(new TextBlock
-			{
-				Text = "⚠ 切图目录里的切图与当前 ROI 不一致——改过 ROI 后请重新切图并重训模型，否则分数不可比",
-				TextWrapping = TextWrapping.Wrap,
-				Foreground = (Brush)FindResource("NgBrush"),
-				FontSize = 11.0,
-				Margin = new Thickness(0.0, 0.0, 0.0, 6.0)
-			});
-		}
-		if (_recipe == null)
-		{
-			return;
-		}
-		foreach (RecipeNode node in _recipe.Nodes)
-		{
-			bool enabled = node.Enabled;
-			Dictionary<string, string> value = null;
-			_latestResult?.NodeValues.TryGetValue(node.Name, out value);
-			Brush foreground2 = ((!enabled || value == null) ? Brushes.Gray : ((!value.TryGetValue("decision", out var value2)) ? Brushes.Gray : ((value2 == "OK") ? ((Brush)FindResource("OkBrush")) : ((value2 == "NG") ? ((Brush)FindResource("NgBrush")) : Brushes.Orange))));
-			StackPanel stackPanel = new StackPanel
-			{
-				Orientation = Orientation.Horizontal,
-				Margin = new Thickness(0.0, 7.0, 0.0, 0.0)
-			};
-			stackPanel.Children.Add(new TextBlock
-			{
-				Text = "●",
-				Foreground = foreground2,
-				Margin = new Thickness(0.0, 0.0, 6.0, 0.0),
-				FontSize = 11.0
-			});
-			stackPanel.Children.Add(new TextBlock
-			{
-				Text = node.Name,
-				FontWeight = FontWeights.SemiBold
-			});
-			if (!enabled)
-			{
-				stackPanel.Children.Add(new TextBlock
-				{
-					Text = "\u3000[停用]",
-					Foreground = (Brush)FindResource("MutedTextBrush"),
-					FontSize = 11.0
-				});
-			}
-			InspectorPanel.Children.Add(stackPanel);
-			string text = ((!enabled) ? "节点已停用" : ((value == null) ? "未执行" : BuildNodeStatusLine(value)));
-			InspectorPanel.Children.Add(new TextBlock
-			{
-				Text = text,
-				TextWrapping = TextWrapping.Wrap,
-				FontSize = 11.0,
-				Foreground = (Brush)FindResource("MutedTextBrush"),
-				Margin = new Thickness(18.0, 1.0, 0.0, 0.0)
-			});
-		}
-		InspectorPanel.Children.Add(new TextBlock
-		{
-			Text = "编辑节点参数：双击左侧节点行，或点节点行的 ⚙ 按钮",
-			TextWrapping = TextWrapping.Wrap,
-			Foreground = (Brush)FindResource("MutedTextBrush"),
-			FontSize = 11.0,
-			Margin = new Thickness(0.0, 14.0, 0.0, 0.0)
-		});
+		RenderCompactNodeStatus();
 	}
 
 	private static string BuildNodeStatusLine(Dictionary<string, string> vals)
 	{
-		List<string> list = vals.Select<KeyValuePair<string, string>, string>((KeyValuePair<string, string> p) => (p.Key == "decision") ? ("结果: " + p.Value) : (p.Key + "=" + p.Value)).ToList();
+		List<string> list = vals.Where(p => !p.Key.EndsWith("_json", StringComparison.Ordinal) && p.Key != "stream_id").Select(p => p.Key == "decision" ? "结果: " + p.Value : p.Key + "=" + p.Value).ToList();
 		return (list.Count == 0) ? "已执行（无输出值）" : string.Join("  ", list);
 	}
 
@@ -645,6 +569,7 @@ public partial class MainWindow
 			_lastNodeValues = result.NodeDetails;
 			RefreshInspectorModuleResult();
 			ViewModel.FinalDecision = result.Decision;
+			VerdictScopeText.Text = "最终判定";
 			FinalVerdictText.Foreground = ((result.Decision == "OK") ? (Brush)FindResource("OkBrush") : ((!(result.Decision == "NG")) ? (Brush)FindResource("WarnBrush") : (Brush)FindResource("NgBrush")));
 			RefreshStatusPanel();
 		}, Array.Empty<object>());

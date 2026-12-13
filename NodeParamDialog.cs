@@ -15,6 +15,7 @@ public sealed class NodeParamDialog : Window
 {
     private readonly MainWindow _main;
     private readonly StackPanel _root;
+    private readonly TextBlock _heading = new();
     private Button? _drawRoiButton;
     private TextBlock? _roiStatus;
 
@@ -26,15 +27,17 @@ public sealed class NodeParamDialog : Window
         Node = rn;
 
         Title = $"节点参数 - {rn.Name}";
-        Width = 380;
-        Height = 660;
-        MinWidth = 320;
+        Width = 430;
+        Height = 700;
+        MinWidth = 360;
         MinHeight = 420;
         ShowInTaskbar = false;
+        Owner = main;
         WindowStartupLocation = WindowStartupLocation.Manual;
         // 贴着主窗口右侧显示（覆盖原参数页位置附近）
-        Left = main.Left + main.ActualWidth - Width - 16;
-        Top = Math.Max(0, main.Top + 70);
+        var work = SystemParameters.WorkArea;
+        Left = Math.Clamp(main.Left + main.ActualWidth - Width - 12, work.Left, Math.Max(work.Left, work.Right - Width));
+        Top = Math.Clamp(main.Top + 70, work.Top, Math.Max(work.Top, work.Bottom - Height));
         Background = (Brush)Application.Current.Resources["PanelBrush"];
 
         var scroll = new ScrollViewer
@@ -42,9 +45,16 @@ public sealed class NodeParamDialog : Window
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Margin = new Thickness(2),
         };
-        _root = new StackPanel { Margin = new Thickness(8) };
+        _root = new StackPanel { Margin = new Thickness(16, 8, 16, 16) };
         scroll.Content = _root;
-        Content = scroll;
+        var layout = new DockPanel();
+        var header = _heading;
+        header.Text = rn.Name; header.FontSize = 16; header.FontWeight = FontWeights.SemiBold;
+        header.TextTrimming = TextTrimming.CharacterEllipsis; header.ToolTip = rn.Name;
+        header.Margin = new Thickness(16, 16, 16, 12);
+        DockPanel.SetDock(header, Dock.Top);
+        layout.Children.Add(header); layout.Children.Add(scroll);
+        Content = layout;
 
         Rebuild();
         Closed += (_, _) => _main.OnParamDialogClosed(this);
@@ -54,8 +64,11 @@ public sealed class NodeParamDialog : Window
     internal void Rebuild()
     {
         Title = $"节点参数 - {Node.Name}";
+        _heading.Text = Node.Name;
+        _heading.ToolTip = Node.Name;
         _root.Children.Clear();
         _main.BuildNodeEditor(Node, _root, this);
+        UiInteractionPolicy.ApplyTree(_root);
     }
 
     /// <summary>由 BuildNodeEditor（弹窗模式）注册 ROI 控件引用。</summary>

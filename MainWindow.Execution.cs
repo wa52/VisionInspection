@@ -30,8 +30,22 @@ namespace VisionInspection;
 
 public partial class MainWindow
 {
+	private string? _debugNodeInProgress;
+
+	private async void RunSelectedNode_Click(object sender, RoutedEventArgs e)
+	{
+		if (SelectedRecipeNode is not { Enabled: true } node || _execution.IsRunning || _debugNodeInProgress != null || IsTriggerDriven) return;
+		_selectedThumbName = node.Name;
+		_debugNodeInProgress = node.Name;
+		UpdateButtonState();
+		UpdateStatePanel();
+		try { await _execution.RunNodeAsync(node.Name); }
+		finally { _debugNodeInProgress = null; UpdateButtonState(); UpdateStatePanel(); }
+	}
+
 	private void BtnRunOnce_Click(object sender, RoutedEventArgs e)
 	{
+		if (_debugNodeInProgress != null) return;
 		if (IsTriggerDriven)
 		{
 			AppendLog("[执行] 硬触发检测进行中（打一次跑一次），请先把相机触发模式切离硬触发");
@@ -42,12 +56,30 @@ public partial class MainWindow
 
 	private async void BtnRunContinuous_Click(object sender, RoutedEventArgs e)
 	{
+		if (_debugNodeInProgress != null) return;
 		if (IsTriggerDriven)
 		{
 			AppendLog("[执行] 硬触发检测进行中（打一次跑一次），请先把相机触发模式切离硬触发");
 			return;
 		}
+		var tracking = _recipe?.Nodes.Any(n => n.Enabled && n.Type == "RealtimeTracking") == true;
+		var usesCamera = _recipe?.Nodes.Any(n => n.Enabled && n.Type is "ImageSource" or "ImageLoad"
+			&& n.Params.GetValueOrDefault("source_kind") == "相机") == true;
+		if (tracking && usesCamera && !_execution.IsRunning)
+		{
+			if (_camera is not { State: CameraConnectionState.Connected, TriggerMode: CameraTriggerMode.Continuous })
+			{
+				AppendLog("[实时监测] 请先连接相机，并把相机触发模式设为连续采集");
+				return;
+			}
+			if (!_camera.IsPreviewing)
+			{
+				await _camera.StartPreviewAsync();
+				_trackingOwnsPreview = true;
+			}
+		}
 		await _execution.ToggleContinuousAsync();
+		if (!_execution.IsRunning) await ReleaseTrackingCameraAsync();
 	}
 
 	/// <summary>图像源节点的帧提供器工厂：闭包延迟解析相机（连接后抓帧自动生效），相机未连接时抓帧返回 null。</summary>
@@ -87,7 +119,8 @@ public partial class MainWindow
 	/// <summary>由渲染定时器每拍调用：按「相机已连接且触发模式=硬触发」自动装配，离开该状态自动拆卸。</summary>
 	internal void EnsureTriggerDrivenState()
 	{
-		var wanted = _camera is { State: CameraConnectionState.Connected, TriggerMode: CameraTriggerMode.Hardware };
+		var wanted = _camera is { State: CameraConnectionState.Connected, TriggerMode: CameraTriggerMode.Hardware }
+			&& _recipe?.Nodes.Any(n => n.Enabled && n.Type == "RealtimeTracking") != true;
 		if (wanted == (_triggerDriven != null))
 		{
 			return;

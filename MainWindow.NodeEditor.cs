@@ -38,46 +38,9 @@ public partial class MainWindow
 		NodeTree.Items.Clear();
 		foreach (RecipeNode node in _recipe.Nodes)
 		{
-			string value = TypeDisplay(node.Type);
-			string text = (node.Name.Contains(value) ? ((node.Enabled ? "" : "[停] ") + node.Name) : $"{(node.Enabled ? "" : "[停] ")}{node.Name}（{value}）");
-			DockPanel dockPanel = new DockPanel
-			{
-				LastChildFill = true
-			};
-			Button element = new Button
-			{
-				Content = new TextBlock
-				{
-					Text = "\ue713",
-					FontFamily = new FontFamily("Segoe MDL2 Assets"),
-					FontSize = 11.0
-				},
-				Width = 22.0,
-				Height = 20.0,
-				Padding = new Thickness(0.0),
-				VerticalAlignment = VerticalAlignment.Center,
-				ToolTip = "节点参数（弹出窗口编辑）"
-			};
-			ToolTipService.SetPlacement((DependencyObject)(object)element, PlacementMode.Bottom);
-			ToolTipService.SetHorizontalOffset((DependencyObject)(object)element, 12.0);
-			RecipeNode captured = node;
-			element.Apply(delegate(Button b)
-			{
-				b.Click += delegate
-				{
-					OpenNodeDialog(captured);
-				};
-			});
-			DockPanel.SetDock(element, Dock.Right);
-			dockPanel.Children.Add(element);
-			dockPanel.Children.Add(new TextBlock
-			{
-				Text = text,
-				VerticalAlignment = VerticalAlignment.Center
-			});
 			NodeTree.Items.Add(new TreeViewItem
 			{
-				Header = dockPanel,
+				Header = CreateNodeRow(node),
 				Tag = node
 			});
 		}
@@ -101,6 +64,8 @@ public partial class MainWindow
 
 	internal void OpenNodeDialog(RecipeNode rn)
 	{
+		var selected = NodeTree.Items.OfType<TreeViewItem>().FirstOrDefault(item => ReferenceEquals(item.Tag, rn));
+		if (selected != null) selected.IsSelected = true;
 		_paramDialog?.Close();
 		NodeParamDialog nodeParamDialog = (_paramDialog = new NodeParamDialog(this, rn));
 		nodeParamDialog.Show();
@@ -136,7 +101,7 @@ public partial class MainWindow
 	private static string TypeDisplay(string type)
 	{
 		string value;
-		return NodeTypeLabels.TryGetValue(type, out value) ? value : type;
+		return NodeFactory.PluginDescriptor(type)?.Name ?? (NodeTypeLabels.TryGetValue(type, out value) ? value : type);
 	}
 
 	private async void AddNode_Click(object sender, RoutedEventArgs e)
@@ -159,17 +124,23 @@ public partial class MainWindow
 		{
 			PlacementTarget = placementTarget
 		};
-		foreach (string type in NodeFactory.RegisteredTypes.OrderBy((string t) => t))
+		var pluginGroups = new Dictionary<string, MenuItem>();
+		foreach (string type in NodeFactory.RegisteredTypes.OrderBy(t => NodeFactory.PluginDescriptor(t)?.Order ?? 0).ThenBy(t => t))
 		{
 			if (type == "Display")
 			{
 				continue;
 			}
-			string label = (NodeTypeLabels.TryGetValue(type, out string value) ? value : type);
+			var descriptor = NodeFactory.PluginDescriptor(type);
+			string label = TypeDisplay(type);
 			MenuItem menuItem = new MenuItem
 			{
-				Header = label + " (" + type + ")"
+				Header = label,
+				Icon = UiIcon.Create(descriptor?.Icon ?? (type is "ImageSource" or "ImageLoad" ? "Image" : type == "Decision" ? "Check" : "Region"), 16),
+				ToolTip = descriptor?.Help is { Length: > 0 } help ? help : label
 			};
+			ToolTipService.SetInitialShowDelay(menuItem, 1500);
+			ToolTipService.SetBetweenShowDelay(menuItem, 1500);
 			menuItem.Click += delegate
 			{
 				string shortLabel = (label.Contains('（') ? label.Substring(0, label.IndexOf('（')) : label);
@@ -186,7 +157,7 @@ public partial class MainWindow
 				};
 				if (_recipe.Nodes.Count > 0)
 				{
-					IModelNode modelNode = NodeFactory.Create(type, recipeNode.Name);
+					using IModelNode modelNode = NodeFactory.Create(type, recipeNode.Name);
 					if (modelNode != null && modelNode.ParamDefs.Any((ParamDef d) => d.Key == "source"))
 					{
 						Dictionary<string, string> dictionary = recipeNode.Params;
@@ -225,8 +196,23 @@ public partial class MainWindow
 				RefreshNodeTree();
 				AppendLog("已添加节点: " + recipeNode.Name);
 			};
-			contextMenu.Items.Add(menuItem);
+			if (descriptor != null)
+			{
+				if (!pluginGroups.TryGetValue(descriptor.Category, out var group))
+				{
+					group = new MenuItem { Header = descriptor.Category, Icon = UiIcon.Create(descriptor.Icon, 16), ToolTip = "插件节点：" + descriptor.Category };
+					ToolTipService.SetInitialShowDelay(group, 1500); ToolTipService.SetBetweenShowDelay(group, 1500);
+					pluginGroups.Add(descriptor.Category, group);
+				}
+				group.Items.Add(menuItem);
+			}
+			else contextMenu.Items.Add(menuItem);
 		}
+		foreach (var group in pluginGroups.Values) contextMenu.Items.Add(group);
+		contextMenu.Items.Add(new Separator());
+		var reload = new MenuItem { Header = "重载插件", Icon = UiIcon.Create("Loop", 16), ToolTip = "停止执行后重新扫描plugins目录，无需重启或重新编译主程序" };
+		ToolTipService.SetInitialShowDelay(reload, 1500); ToolTipService.SetBetweenShowDelay(reload, 1500);
+		reload.Click += (_, _) => ReloadNodePlugins(); contextMenu.Items.Add(reload);
 		contextMenu.IsOpen = true;
 	}
 
@@ -237,6 +223,7 @@ public partial class MainWindow
 			ExitRoiDrawMode();
 		}
 		RefreshInspectorModuleResult();
+		UpdateButtonState();
 	}
 
 	/// <summary>左侧流程树当前选中的节点（未选中为 null）。</summary>
@@ -247,14 +234,6 @@ public partial class MainWindow
 	{
 		_editorPanel = panel;
 		_paramBoxes = new Dictionary<string, TextBox>();
-		TextBlock element = new TextBlock
-		{
-			Text = rn.Name,
-			FontWeight = FontWeights.Bold,
-			FontSize = 14.0,
-			Margin = new Thickness(0.0, 0.0, 0.0, 8.0)
-		};
-		EditorPanel.Children.Add(element);
 		AddInspectorLabel("类型", TypeDisplay(rn.Type) + " (" + rn.Type + ")");
 		DockPanel dockPanel = new DockPanel
 		{
@@ -340,12 +319,17 @@ public partial class MainWindow
 		stackPanel2.Children.Add(button);
 		stackPanel2.Children.Add(button2);
 		EditorPanel.Children.Add(stackPanel2);
-		if (rn.Type == "Decision")
+		if (rn.Type == "RealtimeTracking")
+		{
+			ShowTrackingEditor(rn);
+		}
+		else if (rn.Type == "Decision")
 		{
 			ShowDecisionRulesEditor(rn);
 		}
 		else
 		{
+			ShowPluginEditor(rn);
 			ShowParamDefsInspector(rn, dialog);
 		}
 		if (rn.Type == "CameraIo")
@@ -742,6 +726,7 @@ public partial class MainWindow
 		});
 		AddDecisionOutputRow("符合", rule, rulesPanel, isHit: true);
 		AddDecisionOutputRow("不符合", rule, rulesPanel, isHit: false);
+		UiInteractionPolicy.ApplyTree(rulesPanel);
 	}
 
 	private void ShowParamDefsInspector(RecipeNode rn, NodeParamDialog? dialog = null)
@@ -774,6 +759,12 @@ public partial class MainWindow
 		case "ImageSource":
 		case "ImageLoad":
 			readOnlyList = ImageSourceNode.StaticParamDefs;
+			break;
+		case "VideoSource":
+			readOnlyList = VideoSourceNode.StaticParamDefs;
+			break;
+		case "MultiObjectTracking":
+			readOnlyList = MultiObjectTrackingNode.StaticParamDefs;
 			break;
 		case "Binarize":
 			readOnlyList = BinarizeNode.StaticParamDefs;
@@ -834,7 +825,7 @@ public partial class MainWindow
 			readOnlyList = OverlayDisplayNode.StaticParamDefs;
 			break;
 		default:
-			readOnlyList = Array.Empty<ParamDef>();
+			using (var metadataNode = NodeFactory.FromRecipeNode(rn)) readOnlyList = metadataNode.ParamDefs;
 			break;
 		}
 		if (1 == 0)
@@ -854,6 +845,7 @@ public partial class MainWindow
 		}
 		foreach (ParamDef item in readOnlyList2)
 		{
+			if (item.Kind == "hidden") continue;
 			EditorPanel.Children.Add(new TextBlock
 			{
 				Text = item.Label,
@@ -1625,8 +1617,10 @@ public partial class MainWindow
 		{
 			OpenFileDialog openFileDialog = new OpenFileDialog
 			{
-				Title = "选择图像文件",
-				Filter = "图片文件 (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff)|*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff|所有文件 (*.*)|*.*"
+				Title = rn.Type == "VideoSource" ? "选择视频文件" : "选择图像文件",
+				Filter = rn.Type == "VideoSource"
+					? "视频文件 (*.mp4;*.avi;*.mov;*.mkv;*.m4v)|*.mp4;*.avi;*.mov;*.mkv;*.m4v|所有文件 (*.*)|*.*"
+					: "图片文件 (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff)|*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff|所有文件 (*.*)|*.*"
 			};
 			if (openFileDialog.ShowDialog(this) == true)
 			{

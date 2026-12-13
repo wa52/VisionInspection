@@ -12,6 +12,7 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        UiInteractionPolicy.Initialize();
 
         _host = Host.CreateDefaultBuilder(e.Args)
             .ConfigureServices(services =>
@@ -25,6 +26,7 @@ public partial class App : Application
         var mainWindow = _host.Services.GetRequiredService<MainWindow>();
         MainWindow = mainWindow;
         mainWindow.Show();
+        UiInteractionPolicy.ApplyTree(mainWindow);
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -36,6 +38,7 @@ public partial class App : Application
         finally
         {
             _host?.Dispose();
+            Plugins.PluginCatalog.Default.Dispose();
             base.OnExit(e);
         }
     }
