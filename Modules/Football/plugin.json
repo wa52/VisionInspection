@@ -1,0 +1,8 @@
+{
+  "id": "vision.football",
+  "name": "足球分析",
+  "version": "1.6.3",
+  "sdkApiVersion": 1,
+  "entryAssembly": "VisionInspection.Football.dll",
+  "entryType": "VisionInspection.Modules.Football.FootballModule"
+}
