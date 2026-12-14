@@ -37,6 +37,7 @@ public partial class MainWindow
 		transform.Children.Add(_imagePan);
 		ResultImage.RenderTransform = transform;
 		RoiCanvas.RenderTransform = transform;
+		UpdateImageMetaText();
 	}
 
 	private void ResetImageView()
@@ -161,19 +162,11 @@ public partial class MainWindow
 		{
 			ResultGrid.Items.RemoveAt(ResultGrid.Items.Count - 1);
 		}
+		UpdateRecordCount();
 		var footballExecution = Plugins.NodePresentation.IsExecutionOnly(_recipe, result);
 		ViewModel.FinalDecision = footballExecution ? Plugins.NodePresentation.StatusText(result) : result.Decision;
 		VerdictScopeText.Text = footballExecution ? "执行状态" : result.DebugNodeName == null ? "最终判定" : "调试判定";
-		TextBlock finalVerdictText = FinalVerdictText;
-		string decision = result.Decision;
-		if (1 == 0)
-		{
-		}
-		Brush foreground = (Brush)FindResource(decision == "OK" ? "OkBrush" : decision is "NG" or "ERROR" ? "NgBrush" : "WarnBrush");
-		if (1 == 0)
-		{
-		}
-		finalVerdictText.Foreground = foreground;
+		ApplyVerdictBadgeVisual(result.Decision, footballExecution);
 		_thumbImages.Clear();
 		_nodeAnnotations.Clear();
 		// 同一 Mat 实例可能在多个节点键下共享：ConvertNodeImages 按引用去重转换一次，转换完统一释放输入 Mat
@@ -218,16 +211,18 @@ public partial class MainWindow
 			PendingResultQueue.DisposeSkipped(pending);
 		}
 		ResultGrid.Items.Clear();
+		UpdateRecordCount();
 		_latestResult = null;
 		_lastNodeValues = null;
 		_thumbImages.Clear();
 		_nodeAnnotations.Clear();
 		_selectedThumbName = null;
 		ResultImage.Source = null;
-		ResultCaption.Text = "暂无检测结果";
+		ResultCaption.Text = "检测图像";
+		UpdateImageMetaText();
 		ViewModel.FinalDecision = "待机";
 		VerdictScopeText.Text = "最终判定";
-		FinalVerdictText.Foreground = (Brush)FindResource("MutedTextBrush");
+		ApplyVerdictBadgeVisual("IDLE", executionOnly: false);
 		if (_thumbStripVisible)
 		{
 			RefreshThumbStrip();
@@ -266,7 +261,8 @@ public partial class MainWindow
 			var nodeChanged = !string.Equals(_selectedThumbName, nodeName, StringComparison.OrdinalIgnoreCase);
 			ResultImage.Source = value;
 			if (nodeChanged) ResetImageView();
-			ResultCaption.Text = "节点结果: " + nodeName;
+			else UpdateImageMetaText();
+			ResultCaption.Text = "节点结果 · " + nodeName;
 			_selectedThumbName = nodeName;
 			HighlightThumb(nodeName);
 			// 叠加层跟随显示节点（每个节点只显示自己的 ROI），切换节点即刷新
@@ -279,41 +275,48 @@ public partial class MainWindow
 		foreach (Border item in ThumbStrip.Children.OfType<Border>())
 		{
 			bool flag = string.Equals(item.Tag as string, nodeName, StringComparison.OrdinalIgnoreCase);
-			item.BorderThickness = new Thickness((!flag) ? 1 : 2);
-			item.BorderBrush = (flag ? Brushes.DodgerBlue : ((Brush)FindResource("BorderBrush")));
+			item.BorderThickness = new Thickness(flag ? 1.5 : 1.0);
+			item.BorderBrush = (Brush)FindResource(flag ? "AccentBrush" : "BorderBrush");
+			item.Background = (Brush)FindResource(flag ? "AccentSoftBrush" : "PanelBrush");
 		}
 	}
 
 	private UIElement CreateThumbnail(string nodeName, BitmapSource bmp)
 	{
-		Image element = new Image
+		var well = new Border
 		{
-			Source = bmp,
 			Width = 96.0,
-			Height = 72.0,
-			Stretch = Stretch.Uniform,
-			Margin = new Thickness(1.0, 1.0, 1.0, 0.0)
+			Height = 62.0,
+			Background = (Brush)FindResource("ViewportBrush"),
+			CornerRadius = new CornerRadius(2),
+			Margin = new Thickness(3, 3, 3, 2),
+			Child = new Image
+			{
+				Source = bmp,
+				Stretch = Stretch.Uniform
+			}
 		};
-		TextBlock element2 = new TextBlock
+		TextBlock caption = new TextBlock
 		{
 			Text = nodeName,
-			FontSize = 10.0,
-			Foreground = (Brush)FindResource("MutedTextBrush"),
+			FontSize = 10.5,
+			Foreground = (Brush)FindResource("SecondaryTextBrush"),
 			HorizontalAlignment = HorizontalAlignment.Center,
 			TextTrimming = TextTrimming.CharacterEllipsis,
-			Margin = new Thickness(2.0, 0.0, 2.0, 1.0),
-			Width = 96.0
+			Margin = new Thickness(4, 0, 4, 3),
+			MaxWidth = 94.0
 		};
 		StackPanel stackPanel = new StackPanel();
-		stackPanel.Children.Add(element);
-		stackPanel.Children.Add(element2);
+		stackPanel.Children.Add(well);
+		stackPanel.Children.Add(caption);
 		Border border = new Border
 		{
 			Child = stackPanel,
-			Background = Brushes.Transparent, // 空白区域也可命中点击
+			Background = (Brush)FindResource("PanelBrush"),
 			BorderBrush = (Brush)FindResource("BorderBrush"),
 			BorderThickness = new Thickness(1.0),
-			Margin = new Thickness(2.0, 2.0, 0.0, 2.0),
+			CornerRadius = new CornerRadius(3),
+			Margin = new Thickness(0, 0, 6, 0),
 			Cursor = Cursors.Hand,
 			Tag = nodeName,
 			ToolTip = nodeName
@@ -323,6 +326,24 @@ public partial class MainWindow
 			ShowNodeImage(nodeName);
 		};
 		return border;
+	}
+
+	private void ApplyVerdictBadgeVisual(string decision, bool executionOnly)
+	{
+		var (fg, bg, bd) = decision switch
+		{
+			"IDLE" => ("MutedTextBrush", "SurfaceRaisedBrush", "BorderBrush"),
+			"OK" when executionOnly => ("AccentHoverBrush", "AccentSoftBrush", "AccentBorderBrush"),
+			"OK" => ("OkBrush", "OkSoftBrush", "OkBorderBrush"),
+			"NG" or "ERROR" => ("NgBrush", "NgSoftBrush", "NgBorderBrush"),
+			_ => ("WarnBrush", "WarnSoftBrush", "WarnBorderBrush")
+		};
+		FinalVerdictText.Foreground = (Brush)FindResource(fg);
+		if (VerdictBadge != null)
+		{
+			VerdictBadge.Background = (Brush)FindResource(bg);
+			VerdictBadge.BorderBrush = (Brush)FindResource(bd);
+		}
 	}
 
 	private void UpdateStatePanel()
@@ -562,6 +583,7 @@ public partial class MainWindow
 			{
 				ResultGrid.Items.RemoveAt(ResultGrid.Items.Count - 1);
 			}
+			UpdateRecordCount();
 			foreach (var (nodeName, nodeVals) in result.NodeDetails)
 			{
 				_moduleHistory.Record(nodeName, nodeVals);
@@ -570,7 +592,7 @@ public partial class MainWindow
 			RefreshInspectorModuleResult();
 			ViewModel.FinalDecision = result.Decision;
 			VerdictScopeText.Text = "最终判定";
-			FinalVerdictText.Foreground = ((result.Decision == "OK") ? (Brush)FindResource("OkBrush") : ((!(result.Decision == "NG")) ? (Brush)FindResource("WarnBrush") : (Brush)FindResource("NgBrush")));
+			ApplyVerdictBadgeVisual(result.Decision, executionOnly: false);
 			RefreshStatusPanel();
 		}, Array.Empty<object>());
 	}

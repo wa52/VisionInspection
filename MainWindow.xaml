@@ -9,26 +9,59 @@
     <Window.Resources>
         <ui:InspectionCellConverter x:Key="CellValue"/>
         <Style x:Key="Tool" TargetType="Button" BasedOn="{StaticResource IconButton}">
-            <Setter Property="Width" Value="34"/><Setter Property="Height" Value="34"/>
-            <Setter Property="Margin" Value="2,0"/>
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="Margin" Value="1,0"/>
         </Style>
-        <Style x:Key="Pane" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource PanelBrush}"/>
+        <Style x:Key="ToolbarAction" TargetType="Button" BasedOn="{StaticResource ToolbarButton}">
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="Margin" Value="1,0"/>
+        </Style>
+        <Style x:Key="PaneHeaderBar" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SurfaceRaisedBrush}"/>
             <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
         </Style>
         <Style x:Key="PaneHeader" TargetType="TextBlock">
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Margin" Value="12,0"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+            <Setter Property="Margin" Value="12,0,6,0"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
         <Style x:Key="Divider" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource BorderBrush}"/>
-            <Setter Property="Width" Value="1"/><Setter Property="Height" Value="22"/>
-            <Setter Property="Margin" Value="8,0"/><Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Width" Value="1"/>
+            <Setter Property="Height" Value="18"/>
+            <Setter Property="Margin" Value="7,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="MonoCell" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Microsoft YaHei UI"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="DecisionCell" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Decision}" Value="OK">
+                    <Setter Property="Foreground" Value="{StaticResource OkBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Decision}" Value="NG">
+                    <Setter Property="Foreground" Value="{StaticResource NgBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Decision}" Value="ERROR">
+                    <Setter Property="Foreground" Value="{StaticResource NgBrush}"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
     </Window.Resources>
+
     <Window.CommandBindings>
         <CommandBinding Command="ApplicationCommands.New" Executed="CmdRecipeNew_Executed"/>
         <CommandBinding Command="ApplicationCommands.Open" Executed="CmdRecipeOpen_Executed"/>
@@ -36,176 +69,485 @@
         <CommandBinding Command="ApplicationCommands.Undo" Executed="CmdUndo_Executed" CanExecute="CmdUndo_CanExecute"/>
         <CommandBinding Command="ApplicationCommands.Redo" Executed="CmdRedo_Executed" CanExecute="CmdRedo_CanExecute"/>
     </Window.CommandBindings>
+
     <Grid x:Name="ShellGrid" SizeChanged="Shell_SizeChanged">
         <Grid.RowDefinitions>
-            <RowDefinition Height="48"/><RowDefinition Height="50"/>
+            <RowDefinition Height="42"/>
+            <RowDefinition Height="40"/>
             <RowDefinition Height="*" MinHeight="320"/>
-            <RowDefinition Height="6"/>
-            <RowDefinition x:Name="EvidenceRow" Height="170" MinHeight="110" MaxHeight="360"/>
-            <RowDefinition Height="26"/>
+            <RowDefinition Height="4"/>
+            <RowDefinition x:Name="EvidenceRow" Height="174" MinHeight="110" MaxHeight="360"/>
+            <RowDefinition Height="25"/>
         </Grid.RowDefinitions>
+
+        <!-- Row 0: Workstation Brand, Live Telemetry & Final Verdict Readout -->
         <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
-            <Grid Margin="16,0">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Grid Margin="14,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Background="{StaticResource AccentSoftBrush}" Padding="7" Margin="0,0,10,0" CornerRadius="4">
-                        <ContentControl Content="{ui:UiIcon Camera}" Foreground="{StaticResource AccentBrush}"/>
+                    <Border Background="{StaticResource AccentSoftBrush}"
+                            BorderBrush="{StaticResource AccentBorderBrush}"
+                            BorderThickness="1"
+                            Width="24" Height="24"
+                            Margin="0,0,9,0"
+                            CornerRadius="3">
+                        <ContentControl Content="{ui:UiIcon Aperture, Size=15}"
+                                        Foreground="{StaticResource AccentBrush}"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"/>
                     </Border>
-                    <TextBlock Text="工业视觉检测平台" FontSize="16" FontWeight="SemiBold"/>
+                    <TextBlock Text="工业视觉检测平台" FontSize="14.5" FontWeight="SemiBold"/>
+                    <Border Background="{StaticResource SurfaceMutedBrush}"
+                            BorderBrush="{StaticResource BorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            Padding="5,1"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="INSPECTION STUDIO" FontSize="9.5" FontWeight="SemiBold" Foreground="{StaticResource MutedTextBrush}"/>
+                    </Border>
                 </StackPanel>
-                <DockPanel Grid.Column="1" Margin="28,0" VerticalAlignment="Center" LastChildFill="True">
-                    <Ellipse x:Name="StateDot" Width="7" Height="7" Fill="{StaticResource SubtleTextBrush}" Margin="0,0,7,0"/>
-                    <TextBlock x:Name="StateText" Text="{Binding ProductionState, FallbackValue=空闲}" FontWeight="SemiBold" Margin="0,0,12,0"/>
-                    <TextBlock x:Name="StateDetailText" Text="{Binding ProductionDetail, FallbackValue=未执行}"
-                               Foreground="{StaticResource MutedTextBrush}" TextTrimming="CharacterEllipsis"
+
+                <DockPanel Grid.Column="1" Margin="24,0" VerticalAlignment="Center" LastChildFill="True">
+                    <Border x:Name="StateCapsule"
+                            Background="{StaticResource SurfaceRaisedBrush}"
+                            BorderBrush="{StaticResource BorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="3"
+                            Padding="8,3"
+                            Margin="0,0,10,0"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="StateDot" Width="7" Height="7" Fill="{StaticResource SubtleTextBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="StateText" Text="{Binding ProductionState, FallbackValue=空闲}" FontSize="12" FontWeight="SemiBold"/>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock x:Name="StateDetailText"
+                               Text="{Binding ProductionDetail, FallbackValue=未执行}"
+                               FontSize="12"
+                               Foreground="{StaticResource MutedTextBrush}"
+                               TextTrimming="CharacterEllipsis"
                                ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                 </DockPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock x:Name="VerdictScopeText" Text="最终判定" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,12,0"/>
-                    <TextBlock x:Name="FinalVerdictText" Text="{Binding FinalDecision, FallbackValue=待机}" FontSize="22" FontWeight="SemiBold"
-                               MinWidth="64" Foreground="{StaticResource MutedTextBrush}"/>
-                </StackPanel>
+
+                <Border x:Name="VerdictBadge"
+                        Grid.Column="2"
+                        Background="{StaticResource SurfaceRaisedBrush}"
+                        BorderBrush="{StaticResource BorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="3"
+                        Height="30"
+                        Padding="10,0"
+                        VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="VerdictScopeText"
+                                   Text="最终判定"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource MutedTextBrush}"
+                                   Margin="0,0,10,0"/>
+                        <Border Width="1" Height="14" Background="{StaticResource BorderBrush}" Margin="0,0,10,0"/>
+                        <TextBlock x:Name="FinalVerdictText"
+                                   Text="{Binding FinalDecision, FallbackValue=待机}"
+                                   FontSize="16"
+                                   FontWeight="Bold"
+                                   MinWidth="46"
+                                   TextAlignment="Center"
+                                   Foreground="{StaticResource MutedTextBrush}"/>
+                    </StackPanel>
+                </Border>
             </Grid>
         </Border>
+
+        <!-- Row 1: Precision Engineering Command Bar -->
         <Border Grid.Row="1" Background="{StaticResource SurfaceRaisedBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
             <Grid Margin="10,0">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- File & History Actions -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource Tool}" Content="{ui:UiIcon New}" Click="RecipeNew_Click" ToolTip="新建方案 (Ctrl+N)"/>
-                    <Button Style="{StaticResource Tool}" Content="{ui:UiIcon Open}" Click="RecipeOpen_Click" ToolTip="打开方案 (Ctrl+O)"/>
-                    <Button Style="{StaticResource Tool}" Content="{ui:UiIcon Save}" Click="RecipeSave_Click" ToolTip="保存方案 (Ctrl+S)"/>
-                    <Button Style="{StaticResource Tool}" Content="{ui:UiIcon SaveAs}" Click="RecipeSaveAs_Click" ToolTip="方案另存为"/>
+                    <Button Style="{StaticResource Tool}" Content="{ui:UiIcon New, Size=15}" Click="RecipeNew_Click" ToolTip="新建方案 (Ctrl+N)"/>
+                    <Button Style="{StaticResource Tool}" Content="{ui:UiIcon Open, Size=15}" Click="RecipeOpen_Click" ToolTip="打开方案 (Ctrl+O)"/>
+                    <Button Style="{StaticResource Tool}" Content="{ui:UiIcon Save, Size=15}" Click="RecipeSave_Click" ToolTip="保存方案 (Ctrl+S)"/>
+                    <Button Style="{StaticResource Tool}" Content="{ui:UiIcon SaveAs, Size=15}" Click="RecipeSaveAs_Click" ToolTip="方案另存为"/>
                     <Border Style="{StaticResource Divider}"/>
-                    <Button x:Name="BtnUndo" Style="{StaticResource Tool}" Content="{ui:UiIcon Undo}" Click="BtnUndo_Click" IsEnabled="False" ToolTip="撤销 (Ctrl+Z)"/>
-                    <Button x:Name="BtnRedo" Style="{StaticResource Tool}" Content="{ui:UiIcon Redo}" Click="BtnRedo_Click" IsEnabled="False" ToolTip="恢复 (Ctrl+Y)"/>
+                    <Button x:Name="BtnUndo" Style="{StaticResource Tool}" Content="{ui:UiIcon Undo, Size=15}" Click="BtnUndo_Click" IsEnabled="False" ToolTip="撤销 (Ctrl+Z)"/>
+                    <Button x:Name="BtnRedo" Style="{StaticResource Tool}" Content="{ui:UiIcon Redo, Size=15}" Click="BtnRedo_Click" IsEnabled="False" ToolTip="恢复 (Ctrl+Y)"/>
                     <Border Style="{StaticResource Divider}"/>
                 </StackPanel>
+
+                <!-- Recipe Selector & Structure Lock (Properly Proportioned) -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource Tool}" Content="{ui:UiIcon Camera}" Click="BtnCameraManager_Click" ToolTip="相机管理"/>
-                    <Button Style="{StaticResource Tool}" Content="{ui:UiIcon Connect}" Click="BtnCommManager_Click" ToolTip="通信管理"/>
+                    <TextBlock Text="当前方案" FontSize="12" Margin="2,0,8,0" Foreground="{StaticResource SecondaryTextBrush}"/>
+                    <ComboBox x:Name="RecipeCombo"
+                              Width="220" MinWidth="160" MaxWidth="280"
+                              Height="28" MinHeight="28"
+                              IsEditable="True"
+                              AutomationProperties.Name="当前方案"
+                              ToolTip="当前方案名称"/>
+                    <ToggleButton x:Name="BtnLock"
+                                  Width="28" Height="28" MinHeight="28"
+                                  Margin="5,0,0,0" Padding="5"
+                                  Content="{ui:UiIcon Lock, Size=14}"
+                                  Click="BtnLock_Click"
+                                  ToolTip="锁定方案：防止误删节点或误改 ROI 几何"
+                                  AutomationProperties.Name="锁定方案"/>
                     <Border Style="{StaticResource Divider}"/>
                 </StackPanel>
-                <Grid Grid.Column="2" Margin="10,0,20,0" VerticalAlignment="Center">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <TextBlock Text="方案" Margin="0,0,10,0" Foreground="{StaticResource MutedTextBrush}"/>
-                    <ComboBox x:Name="RecipeCombo" Grid.Column="1" Height="34" MinWidth="150" HorizontalAlignment="Stretch" IsEditable="True"
-                              AutomationProperties.Name="当前方案" ToolTip="当前方案"/>
-                    <ToggleButton x:Name="BtnLock" Grid.Column="2" Width="34" Height="34" Margin="6,0,0,0" Padding="6"
-                                  Content="{ui:UiIcon Lock}" Click="BtnLock_Click" ToolTip="锁定方案：保护 ROI 与节点结构" AutomationProperties.Name="锁定方案"/>
-                </Grid>
-                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="BtnRunOnce" Click="BtnRunOnce_Click" Height="34" MinWidth="94" Margin="0,0,8,0"
-                            Style="{StaticResource SoftButton}" IsEnabled="False" ToolTip="单次执行：运行一次当前流程" AutomationProperties.Name="单次执行">
-                        <StackPanel Orientation="Horizontal"><ContentControl Content="{ui:UiIcon Play}" Margin="0,0,7,0"/><TextBlock Text="单次执行"/></StackPanel>
-                    </Button>
-                    <Button x:Name="BtnRunContinuous" Click="BtnRunContinuous_Click" Height="34" MinWidth="104" Style="{StaticResource PrimaryButton}"
-                            IsEnabled="False" ToolTip="连续执行：循环运行，再次点击停止" AutomationProperties.Name="连续执行">
+
+                <!-- Hardware & Communication Consoles -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource ToolbarAction}" Click="BtnCameraManager_Click" ToolTip="管理工业相机连接、曝光、触发与硬件 IO" AutomationProperties.Name="相机管理">
                         <StackPanel Orientation="Horizontal">
-                            <Path x:Name="RunContinuousIcon" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7"
-                                  Data="M21,4 L21,10 L15,10 M19.6,15 A8,8 0 1 1 17.7,6.6 L21,10" Width="16" Height="16" Stretch="Uniform" Margin="0,0,7,0"/>
+                            <ContentControl Content="{ui:UiIcon Camera, Size=15}" Margin="0,0,5,0"/>
+                            <TextBlock Text="相机管理" FontSize="12"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource ToolbarAction}" Click="BtnCommManager_Click" ToolTip="配置 TCP / UDP / 串口通信设备与收发联调" AutomationProperties.Name="通信管理">
+                        <StackPanel Orientation="Horizontal">
+                            <ContentControl Content="{ui:UiIcon Connect, Size=15}" Margin="0,0,5,0"/>
+                            <TextBlock Text="通信管理" FontSize="12"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <!-- Execution Controls -->
+                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BtnRunOnce"
+                            Click="BtnRunOnce_Click"
+                            Height="29" MinHeight="29" MinWidth="92"
+                            Margin="0,0,6,0" Padding="10,4"
+                            Style="{StaticResource SoftButton}"
+                            IsEnabled="False"
+                            ToolTip="单次执行：运行一轮当前检测流程"
+                            AutomationProperties.Name="单次执行">
+                        <StackPanel Orientation="Horizontal">
+                            <ContentControl Content="{ui:UiIcon Play, Size=13}" Margin="0,0,6,0"/>
+                            <TextBlock Text="单次执行" FontWeight="SemiBold"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnRunContinuous"
+                            Click="BtnRunContinuous_Click"
+                            Height="29" MinHeight="29" MinWidth="102" Padding="11,4"
+                            Style="{StaticResource PrimaryButton}"
+                            IsEnabled="False"
+                            ToolTip="连续执行：循环运行，再次点击停止"
+                            AutomationProperties.Name="连续执行">
+                        <StackPanel Orientation="Horizontal">
+                            <Path x:Name="RunContinuousIcon"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.6"
+                                  Data="M21,4 L21,10 L15,10 M19.6,15 A8,8 0 1 1 17.7,6.6 L21,10"
+                                  Width="14" Height="14" Stretch="Uniform" Margin="0,0,6,0"/>
                             <TextBlock x:Name="RunContinuousLabel" Text="连续执行"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>
             </Grid>
         </Border>
-        <Grid x:Name="WorkspaceGrid" Grid.Row="2" Margin="10,10,10,0" SizeChanged="Workspace_SizeChanged">
+
+        <!-- Row 2: Docked 3-Pane Studio Workspace (Zero Floating Card Gutters) -->
+        <Grid x:Name="WorkspaceGrid" Grid.Row="2" SizeChanged="Workspace_SizeChanged">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="250" MinWidth="210" MaxWidth="420"/>
-                <ColumnDefinition Width="6"/><ColumnDefinition Width="*" MinWidth="380"/>
-                <ColumnDefinition Width="6"/><ColumnDefinition Width="290" MinWidth="250" MaxWidth="480"/>
+                <ColumnDefinition Width="256" MinWidth="216" MaxWidth="420"/>
+                <ColumnDefinition Width="4"/>
+                <ColumnDefinition Width="*" MinWidth="380"/>
+                <ColumnDefinition Width="4"/>
+                <ColumnDefinition Width="304" MinWidth="256" MaxWidth="480"/>
             </Grid.ColumnDefinitions>
-            <Border Style="{StaticResource Pane}">
-                <Grid><Grid.RowDefinitions><RowDefinition Height="42"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <DockPanel Background="{StaticResource SurfaceRaisedBrush}" LastChildFill="True">
-                        <Button x:Name="BtnAddNode" DockPanel.Dock="Right" Style="{StaticResource Tool}" Margin="4" Content="{ui:UiIcon Plus}"
-                                Click="AddNode_Click" ToolTip="添加模块"/>
-                        <Button x:Name="BtnRunNode" DockPanel.Dock="Right" Style="{StaticResource Tool}" Margin="4" Content="{ui:UiIcon Play}"
-                                IsEnabled="False" Click="RunSelectedNode_Click" ToolTip="运行选中节点" AutomationProperties.Name="运行选中节点"/>
-                        <TextBlock Text="检测流程" Style="{StaticResource PaneHeader}"/>
-                    </DockPanel>
-                    <TreeView x:Name="NodeTree" Grid.Row="1" Margin="4,8" SelectedItemChanged="NodeTree_SelectedItemChanged"
-                              MouseDoubleClick="NodeTree_MouseDoubleClick" HorizontalContentAlignment="Stretch"
+
+            <!-- Left Pane: Inspection Pipeline Flow -->
+            <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="34"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <Border Style="{StaticResource PaneHeaderBar}">
+                        <DockPanel LastChildFill="True" Margin="0,0,6,0">
+                            <Button x:Name="BtnAddNode" DockPanel.Dock="Right" Style="{StaticResource Tool}"
+                                    Content="{ui:UiIcon Plus, Size=15}" Click="AddNode_Click" ToolTip="添加检测模块"/>
+                            <Button x:Name="BtnRunNode" DockPanel.Dock="Right" Style="{StaticResource Tool}"
+                                    Content="{ui:UiIcon Play, Size=14}" IsEnabled="False" Click="RunSelectedNode_Click"
+                                    ToolTip="单步运行选中节点" AutomationProperties.Name="运行选中节点"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="检测流程" Style="{StaticResource PaneHeader}"/>
+                                <TextBlock x:Name="NodeCountText" Text="" FontSize="11" Foreground="{StaticResource MutedTextBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <TreeView x:Name="NodeTree"
+                              Grid.Row="1"
+                              Margin="4,6"
+                              SelectedItemChanged="NodeTree_SelectedItemChanged"
+                              MouseDoubleClick="NodeTree_MouseDoubleClick"
+                              HorizontalContentAlignment="Stretch"
                               ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
-                    <TextBlock Grid.Row="1" Text="暂无流程节点" Foreground="{StaticResource MutedTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="8,32">
-                        <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
-                            <Style.Triggers><DataTrigger Binding="{Binding Items.Count, ElementName=NodeTree}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-                        </Style></TextBlock.Style>
-                    </TextBlock>
+
+                    <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16" IsHitTestVisible="False">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Items.Count, ElementName=NodeTree}" Value="0">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <TextBlock Text="暂无流程节点" FontWeight="SemiBold" Foreground="{StaticResource SecondaryTextBrush}" HorizontalAlignment="Center"/>
+                        <TextBlock Text="点击右上角「+」添加图像源与检测节点" FontSize="11.5" Foreground="{StaticResource MutedTextBrush}"
+                                   TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    </StackPanel>
                 </Grid>
             </Border>
-            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="Transparent" AutomationProperties.Name="调整流程面板宽度"/>
-            <Border Grid.Column="2" Style="{StaticResource Pane}">
-                <Grid><Grid.RowDefinitions><RowDefinition Height="42"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <Grid Background="{StaticResource SurfaceRaisedBrush}"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBlock x:Name="ResultCaption" Text="检测图像" Margin="12,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" FontWeight="SemiBold"/>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0">
-                            <Button Style="{StaticResource Tool}" Content="{ui:UiIcon ZoomIn}" Click="BtnZoomIn_Click" ToolTip="放大图像"/>
-                            <Button Style="{StaticResource Tool}" Content="{ui:UiIcon ZoomOut}" Click="BtnZoomOut_Click" ToolTip="缩小图像"/>
-                            <Button Style="{StaticResource Tool}" Content="{ui:UiIcon Fit}" Click="BtnImageFit_Click" ToolTip="适配图像"/>
-                            <ToggleButton x:Name="BtnThumbToggle" Width="34" Height="34" Padding="6" Margin="2,0" Content="{ui:UiIcon Image}"
-                                          Click="BtnThumbToggle_Click" ToolTip="节点输出预览" AutomationProperties.Name="节点输出预览"/>
+
+            <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" ResizeDirection="Columns"
+                          ResizeBehavior="PreviousAndNext" AutomationProperties.Name="调整流程面板宽度"/>
+
+            <!-- Center Pane: Optical Image Viewport & Node Filmstrip -->
+            <Border Grid.Column="2" Background="{StaticResource PanelBrush}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="34"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <Border Style="{StaticResource PaneHeaderBar}">
+                        <Grid Margin="0,0,6,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,8,0">
+                                <TextBlock x:Name="ResultCaption"
+                                           Text="检测图像"
+                                           FontWeight="SemiBold"
+                                           FontSize="12.5"
+                                           TextTrimming="CharacterEllipsis"
+                                           MaxWidth="360"
+                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                <TextBlock x:Name="ImageMetaText"
+                                           Text=""
+                                           FontSize="11"
+                                           FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                           Foreground="{StaticResource MutedTextBrush}"
+                                           Margin="10,0,0,0"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource Tool}" Content="{ui:UiIcon ZoomOut, Size=15}" Click="BtnZoomOut_Click" ToolTip="缩小画面 (滚轮下滑)"/>
+                                <Button Style="{StaticResource Tool}" Content="{ui:UiIcon ZoomIn, Size=15}" Click="BtnZoomIn_Click" ToolTip="放大画面 (滚轮上滑)"/>
+                                <Button Style="{StaticResource Tool}" Content="{ui:UiIcon Fit, Size=15}" Click="BtnImageFit_Click" ToolTip="适配窗口 (1:1 居中复位)"/>
+                                <Border Style="{StaticResource Divider}"/>
+                                <ToggleButton x:Name="BtnThumbToggle"
+                                              Width="28" Height="28" MinHeight="28" Padding="5" Margin="1,0"
+                                              Content="{ui:UiIcon Image, Size=15}"
+                                              Click="BtnThumbToggle_Click"
+                                              ToolTip="展开或收起各节点输出图像预览条"
+                                              AutomationProperties.Name="节点输出预览"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Grid x:Name="ImageViewport"
+                          Grid.Row="1"
+                          Background="{StaticResource ViewportBrush}"
+                          ClipToBounds="True"
+                          PreviewMouseWheel="ImageViewport_PreviewMouseWheel"
+                          PreviewMouseDown="ImageViewport_PreviewMouseDown"
+                          PreviewMouseMove="ImageViewport_PreviewMouseMove"
+                          PreviewMouseUp="ImageViewport_PreviewMouseUp">
+                        <Image x:Name="ResultImage" Stretch="Uniform" Margin="10" RenderTransformOrigin="0.5,0.5"/>
+                        <Canvas x:Name="RoiCanvas"
+                                Margin="10"
+                                Background="Transparent"
+                                IsHitTestVisible="False"
+                                RenderTransformOrigin="0.5,0.5"
+                                MouseLeftButtonDown="RoiCanvas_MouseLeftButtonDown"
+                                MouseMove="RoiCanvas_MouseMove"
+                                MouseLeftButtonUp="RoiCanvas_MouseLeftButtonUp"
+                                MouseRightButtonUp="RoiCanvas_MouseRightButtonUp"/>
+
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Source, ElementName=ResultImage}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <ContentControl Content="{ui:UiIcon Aperture, Size=28}" Foreground="#475569" HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                            <TextBlock Text="暂无检测画面" Foreground="#94A3B8" FontSize="13.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                            <TextBlock Text="点击「单次执行」或连接相机预览以载入图像" Foreground="#64748B" FontSize="11.5" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Grid>
-                    <Grid x:Name="ImageViewport" Grid.Row="1" Background="{StaticResource ViewportBrush}" ClipToBounds="True"
-                          PreviewMouseWheel="ImageViewport_PreviewMouseWheel" PreviewMouseDown="ImageViewport_PreviewMouseDown"
-                          PreviewMouseMove="ImageViewport_PreviewMouseMove" PreviewMouseUp="ImageViewport_PreviewMouseUp">
-                        <Image x:Name="ResultImage" Stretch="Uniform" Margin="8" RenderTransformOrigin="0.5,0.5"/>
-                        <Canvas x:Name="RoiCanvas" Margin="8" Background="Transparent" IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5"
-                                MouseLeftButtonDown="RoiCanvas_MouseLeftButtonDown" MouseMove="RoiCanvas_MouseMove"
-                                MouseLeftButtonUp="RoiCanvas_MouseLeftButtonUp" MouseRightButtonUp="RoiCanvas_MouseRightButtonUp"/>
-                        <TextBlock Text="暂无图像" Foreground="#9BA5B0" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
-                            <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
-                                <Style.Triggers><DataTrigger Binding="{Binding Source, ElementName=ResultImage}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-                            </Style></TextBlock.Style>
-                        </TextBlock>
-                    </Grid>
-                    <ScrollViewer x:Name="ThumbStripHost" Grid.Row="2" Visibility="Collapsed" Height="106" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
-                                  Background="{StaticResource SurfaceRaisedBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0">
-                        <StackPanel x:Name="ThumbStrip" Orientation="Horizontal" Margin="6"/>
+
+                    <ScrollViewer x:Name="ThumbStripHost"
+                                  Grid.Row="2"
+                                  Visibility="Collapsed"
+                                  Height="98"
+                                  HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollBarVisibility="Disabled"
+                                  Background="{StaticResource SurfaceRaisedBrush}"
+                                  BorderBrush="{StaticResource BorderBrush}"
+                                  BorderThickness="0,1,0,0">
+                        <StackPanel x:Name="ThumbStrip" Orientation="Horizontal" Margin="8,6"/>
                     </ScrollViewer>
                 </Grid>
             </Border>
-            <GridSplitter Grid.Column="3" Width="6" HorizontalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="Transparent" AutomationProperties.Name="调整节点检查面板宽度"/>
-            <Border Grid.Column="4" Style="{StaticResource Pane}">
-                <Grid><Grid.RowDefinitions><RowDefinition Height="42"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <Border Background="{StaticResource SurfaceRaisedBrush}"><TextBlock Text="节点检查" Style="{StaticResource PaneHeader}"/></Border>
-                    <TabControl Grid.Row="1" Margin="8,2,8,8">
-                        <TabItem Header="状态"><ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="InspectorPanel" Margin="4,12"/></ScrollViewer></TabItem>
-                        <TabItem Header="结果"><Grid Margin="4,10,4,0"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                            <TextBlock x:Name="ModuleResultTitle" Text="未选择节点" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,0,8"
-                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-                            <local:ModuleResultView x:Name="InspectorResultView" Grid.Row="1"/>
-                        </Grid></TabItem>
+
+            <GridSplitter Grid.Column="3" Width="4" HorizontalAlignment="Stretch" ResizeDirection="Columns"
+                          ResizeBehavior="PreviousAndNext" AutomationProperties.Name="调整节点检查面板宽度"/>
+
+            <!-- Right Pane: Node Status & Module Data Inspector -->
+            <Border Grid.Column="4" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,0,0,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="34"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <Border Style="{StaticResource PaneHeaderBar}">
+                        <TextBlock Text="节点检查" Style="{StaticResource PaneHeader}"/>
+                    </Border>
+                    <TabControl Grid.Row="1">
+                        <TabItem Header="运行概览">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="InspectorPanel" Margin="10,8,10,10"/>
+                            </ScrollViewer>
+                        </TabItem>
+                        <TabItem Header="模块数据">
+                            <Grid Margin="10,8,10,10">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock x:Name="ModuleResultTitle"
+                                           Text="未选择节点"
+                                           FontWeight="SemiBold"
+                                           FontSize="12"
+                                           Foreground="{StaticResource SecondaryTextBrush}"
+                                           TextTrimming="CharacterEllipsis"
+                                           Margin="0,0,0,7"
+                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                <local:ModuleResultView x:Name="InspectorResultView" Grid.Row="1"/>
+                            </Grid>
+                        </TabItem>
                     </TabControl>
                 </Grid>
             </Border>
         </Grid>
-        <GridSplitter Grid.Row="3" Height="6" HorizontalAlignment="Stretch" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="Transparent" AutomationProperties.Name="调整记录和日志高度"/>
-        <Grid Grid.Row="4" Margin="10,0,10,8">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*" MinWidth="360"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*" MinWidth="300"/></Grid.ColumnDefinitions>
-            <Border Style="{StaticResource Pane}"><Grid><Grid.RowDefinitions><RowDefinition Height="34"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                <Border Background="{StaticResource SurfaceRaisedBrush}"><TextBlock Text="检测记录" Style="{StaticResource PaneHeader}"/></Border>
-                <DataGrid x:Name="ResultGrid" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
-                    <DataGrid.Columns><DataGridTextColumn Header="时间" Binding="{Binding ProcessedAt, Converter={StaticResource CellValue}, ConverterParameter=time}" Width="112"/>
-                        <DataGridTextColumn Header="图像 / 任务" Binding="{Binding Image}" Width="*"/>
-                        <DataGridTextColumn Header="结果" Binding="{Binding Decision}" Width="68"/>
-                        <DataGridTextColumn Header="分数" Binding="{Binding Score, Converter={StaticResource CellValue}, ConverterParameter=score}" Width="80"/>
-                    </DataGrid.Columns>
-                </DataGrid>
-            </Grid></Border>
-            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="Transparent"/>
-            <Border Grid.Column="2" Style="{StaticResource Pane}"><Grid><Grid.RowDefinitions><RowDefinition Height="34"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                <Border Background="{StaticResource SurfaceRaisedBrush}"><TextBlock Text="运行日志" Style="{StaticResource PaneHeader}"/></Border>
-                <TextBox x:Name="LogBox" Grid.Row="1" Style="{StaticResource LogBox}" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"/>
-            </Grid></Border>
-        </Grid>
+
+        <GridSplitter Grid.Row="3" Height="4" HorizontalAlignment="Stretch" ResizeDirection="Rows"
+                      ResizeBehavior="PreviousAndNext" AutomationProperties.Name="调整记录和日志高度"/>
+
+        <!-- Row 4: Docked Inspection Records & Diagnostic Log -->
+        <Border Grid.Row="4" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.15*" MinWidth="360"/>
+                    <ColumnDefinition Width="4"/>
+                    <ColumnDefinition Width="*" MinWidth="300"/>
+                </Grid.ColumnDefinitions>
+
+                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="30"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Border Style="{StaticResource PaneHeaderBar}">
+                            <DockPanel Margin="0,0,8,0">
+                                <Button DockPanel.Dock="Right"
+                                        Style="{StaticResource Tool}"
+                                        Width="24" Height="24" MinHeight="24"
+                                        Content="{ui:UiIcon Clear, Size=13}"
+                                        Click="BtnClearRecords_Click"
+                                        ToolTip="清空当前检测记录表"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="检测记录" Style="{StaticResource PaneHeader}" FontSize="12"/>
+                                    <TextBlock x:Name="RecordCountText" Text="0 条" FontSize="11" Foreground="{StaticResource MutedTextBrush}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <DataGrid x:Name="ResultGrid" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="时间"
+                                                    Binding="{Binding ProcessedAt, Converter={StaticResource CellValue}, ConverterParameter=time}"
+                                                    ElementStyle="{StaticResource MonoCell}"
+                                                    Width="106"/>
+                                <DataGridTextColumn Header="图像 / 任务"
+                                                    Binding="{Binding Image}"
+                                                    Width="*"/>
+                                <DataGridTextColumn Header="判定"
+                                                    Binding="{Binding Decision}"
+                                                    ElementStyle="{StaticResource DecisionCell}"
+                                                    Width="68"/>
+                                <DataGridTextColumn Header="分数"
+                                                    Binding="{Binding Score, Converter={StaticResource CellValue}, ConverterParameter=score}"
+                                                    ElementStyle="{StaticResource MonoCell}"
+                                                    Width="82"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </Border>
+
+                <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"/>
+
+                <Border Grid.Column="2" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,0,0,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="30"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Border Style="{StaticResource PaneHeaderBar}">
+                            <DockPanel Margin="0,0,8,0">
+                                <Button DockPanel.Dock="Right"
+                                        Style="{StaticResource Tool}"
+                                        Width="24" Height="24" MinHeight="24"
+                                        Content="{ui:UiIcon Clear, Size=13}"
+                                        Click="BtnClearLog_Click"
+                                        ToolTip="清空运行日志"/>
+                                <TextBlock Text="运行日志" Style="{StaticResource PaneHeader}" FontSize="12"/>
+                            </DockPanel>
+                        </Border>
+                        <TextBox x:Name="LogBox" Grid.Row="1" Style="{StaticResource LogBox}"/>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Row 5: Workstation Telemetry Footer -->
         <StatusBar Grid.Row="5" FontSize="11">
-            <StatusBarItem><TextBlock x:Name="StatusCamera" Text="{Binding CameraStatus, FallbackValue=相机: 未连接}"/></StatusBarItem><Separator/>
-            <StatusBarItem><TextBlock x:Name="StatusTrigger" Text="{Binding TriggerStatus, FallbackValue=触发: -}"/></StatusBarItem><Separator/>
-            <StatusBarItem><TextBlock x:Name="StatusFps" Text="{Binding FpsStatus, FallbackValue=FPS: -}"/></StatusBarItem>
+            <StatusBarItem>
+                <TextBlock x:Name="StatusCamera" Text="{Binding CameraStatus, FallbackValue=相机: 未连接}"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock x:Name="StatusTrigger" Text="{Binding TriggerStatus, FallbackValue=触发: -}"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock x:Name="StatusFps" Text="{Binding FpsStatus, FallbackValue=FPS: -}"/>
+            </StatusBarItem>
+            <StatusBarItem HorizontalAlignment="Right">
+                <TextBlock Text="双击流程节点打开参数 · 视口滚轮缩放 · 中键拖拽平移" Foreground="{StaticResource SubtleTextBrush}"/>
+            </StatusBarItem>
         </StatusBar>
     </Grid>
 </Window>

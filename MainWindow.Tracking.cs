@@ -22,7 +22,15 @@ public partial class MainWindow
 
     private void ShowTrackingEditor(RecipeNode node)
     {
-        var button = TrackingSetupWindow.Tool("\uE7B3", "配置实时监测、绘制区域与触发线", () =>
+        EditorPanel.Children.Add(new TextBlock
+        {
+            Text = "图像来源",
+            FontSize = 12,
+            Foreground = (System.Windows.Media.Brush)FindResource("SecondaryTextBrush"),
+            Margin = new Thickness(0, 4, 0, 4)
+        });
+        ShowNodeSourceCombo(node, RealtimeTrackingNode.StaticParamDefs[0]);
+        var button = TrackingSetupWindow.LabeledTool("\uE7B3", "打开实时监测与触发线配置工作台", "配置实时监测、绘制区域与触发线", () =>
         {
             if (_trackingWindow != null) { _trackingWindow.Activate(); return; }
             var source = node.Params.GetValueOrDefault("source", "");
@@ -33,8 +41,9 @@ public partial class MainWindow
             _trackingWindow.Closed += (_, _) => _trackingWindow = null;
             _trackingWindow.Show();
         });
+        button.Margin = new Thickness(0, 10, 0, 0);
+        button.HorizontalAlignment = HorizontalAlignment.Stretch;
         EditorPanel.Children.Add(button);
-        ShowNodeSourceCombo(node, RealtimeTrackingNode.StaticParamDefs[0]);
     }
 
     private void ReceiveTrackingPreview(PipelineResult result)

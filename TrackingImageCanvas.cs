@@ -28,7 +28,8 @@ public sealed class TrackingImageCanvas : FrameworkElement
     {
         ClipToBounds = true;
         Focusable = true;
-        MinWidth = 280; MinHeight = 240;
+        MinWidth = 280;
+        MinHeight = 240;
         SizeChanged += (_, _) => InvalidateVisual();
         MouseWheel += (_, e) =>
         {
@@ -38,16 +39,26 @@ public sealed class TrackingImageCanvas : FrameworkElement
             _zoom = Math.Clamp(_zoom * (e.Delta > 0 ? 1.2 : 1 / 1.2), 1, 20);
             var after = ToView(before);
             _pan += mouse - after;
-            InvalidateVisual(); e.Handled = true;
+            InvalidateVisual();
+            e.Handled = true;
         };
         MouseDown += (_, e) =>
         {
             Focus();
             if (Image == null) return;
             if (e.ChangedButton == MouseButton.Middle)
-            { _panning = true; _panStart = e.GetPosition(this); _panOrigin = _pan; CaptureMouse(); }
+            {
+                _panning = true;
+                _panStart = e.GetPosition(this);
+                _panOrigin = _pan;
+                CaptureMouse();
+            }
             else if (Editable && e.ChangedButton == MouseButton.Left && DrawMode != "")
-            { _start = ToNormalized(e.GetPosition(this)); _current = _start.Value; CaptureMouse(); }
+            {
+                _start = ToNormalized(e.GetPosition(this));
+                _current = _start.Value;
+                CaptureMouse();
+            }
         };
         MouseMove += (_, e) =>
         {
@@ -68,9 +79,19 @@ public sealed class TrackingImageCanvas : FrameworkElement
                 catch (ArgumentException) { }
                 _start = null;
             }
-            ReleaseMouseCapture(); InvalidateVisual();
+            ReleaseMouseCapture();
+            InvalidateVisual();
         };
-        KeyDown += (_, e) => { if (e.Key == Key.Escape) { _start = null; DrawMode = ""; ReleaseMouseCapture(); InvalidateVisual(); } };
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                _start = null;
+                DrawMode = "";
+                ReleaseMouseCapture();
+                InvalidateVisual();
+            }
+        };
         LostMouseCapture += (_, _) => { _start = null; _panning = false; };
     }
 
@@ -81,41 +102,58 @@ public sealed class TrackingImageCanvas : FrameworkElement
         Tracks = tracks ?? [];
         InvalidateVisual();
     }
+
     public void Fit() { _zoom = 1; _pan = new(); InvalidateVisual(); }
+
     private Rect ImageRect()
     {
         if (Image == null) return Rect.Empty;
         var scale = Math.Min(ActualWidth / Image.PixelWidth, ActualHeight / Image.PixelHeight) * _zoom;
-        var w = Image.PixelWidth * scale; var h = Image.PixelHeight * scale;
+        var w = Image.PixelWidth * scale;
+        var h = Image.PixelHeight * scale;
         return new((ActualWidth - w) / 2 + _pan.X, (ActualHeight - h) / 2 + _pan.Y, w, h);
     }
+
     internal Point ToNormalized(Point view)
     {
         var r = ImageRect();
         return r.IsEmpty ? new() : new(Math.Clamp((view.X - r.X) / r.Width, 0, 1), Math.Clamp((view.Y - r.Y) / r.Height, 0, 1));
     }
+
     internal Point ToView(Point normalized)
     {
         var r = ImageRect();
         return new(r.X + normalized.X * r.Width, r.Y + normalized.Y * r.Height);
     }
+
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
-        dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(24, 27, 31)), null, new Rect(RenderSize));
-        if (Image == null) { Text(dc, "暂无监测图像", new(20, 20), Brushes.LightGray); return; }
+        dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(22, 26, 32)), null, new Rect(RenderSize));
+        if (Image == null)
+        {
+            var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            var title = new FormattedText("未载入预览画面", CultureInfo.GetCultureInfo("zh-CN"), FlowDirection.LeftToRight,
+                new Typeface("Segoe UI, Microsoft YaHei UI"), 13.5, new SolidColorBrush(Color.FromRgb(148, 163, 184)), dpi);
+            var sub = new FormattedText("点击上方「加载测试图」以绘制监测有效区与穿线触发线", CultureInfo.GetCultureInfo("zh-CN"), FlowDirection.LeftToRight,
+                new Typeface("Segoe UI, Microsoft YaHei UI"), 11.5, new SolidColorBrush(Color.FromRgb(100, 116, 139)), dpi);
+            dc.DrawText(title, new Point(Math.Max(16, (ActualWidth - title.Width) / 2), Math.Max(20, ActualHeight / 2 - 18)));
+            dc.DrawText(sub, new Point(Math.Max(16, (ActualWidth - sub.Width) / 2), Math.Max(42, ActualHeight / 2 + 4)));
+            return;
+        }
         dc.DrawImage(Image, ImageRect());
-        DrawRegion(dc, Region, new Pen(Brushes.DeepSkyBlue, 1.5));
-        DrawLine(dc, Line, new Pen(Brushes.LimeGreen, 2));
+        DrawRegion(dc, Region, new Pen(new SolidColorBrush(Color.FromRgb(56, 189, 248)), 1.6),
+            new SolidColorBrush(Color.FromArgb(18, 56, 189, 248)));
+        DrawLine(dc, Line, new Pen(new SolidColorBrush(Color.FromRgb(34, 197, 94)), 2.0));
         var labels = new List<Rect>();
         foreach (var t in Tracks)
         {
             var p = ToView(new(t.X - t.Width / 2, t.Y - t.Height / 2));
             var q = ToView(new(t.X + t.Width / 2, t.Y + t.Height / 2));
-            var color = t.Submitted ? Brushes.LimeGreen : t.Pending ? Brushes.Orange : Brushes.Cyan;
-            dc.DrawRectangle(null, new Pen(color, 1.5), new Rect(p, q));
+            var color = t.Submitted ? Brushes.LimeGreen : t.Pending ? Brushes.Orange : Brushes.DeepSkyBlue;
+            dc.DrawRectangle(null, new Pen(color, 1.6), new Rect(p, q));
             var trail = t.Trail.Select(v => ToView(new(v.X, v.Y))).ToArray();
-            for (var i = 1; i < trail.Length; i++) dc.DrawLine(new(color, 1), trail[i - 1], trail[i]);
+            for (var i = 1; i < trail.Length; i++) dc.DrawLine(new(color, 1.1), trail[i - 1], trail[i]);
             var label = new Point(Math.Clamp(p.X, 0, Math.Max(0, ActualWidth - 180)), Math.Max(0, p.Y - 24));
             while (labels.Any(r => r.IntersectsWith(new Rect(label, new Size(180, 23)))) && label.Y + 46 < ActualHeight) label.Y += 23;
             labels.Add(new Rect(label, new Size(180, 23)));
@@ -124,15 +162,18 @@ public sealed class TrackingImageCanvas : FrameworkElement
         if (_start is { } a)
         {
             var g = new TriggerGeometry(a.X, a.Y, _current.X, _current.Y);
-            if (DrawMode == "roi") DrawRegion(dc, g, new Pen(Brushes.Yellow, 2));
-            else DrawLine(dc, g, new Pen(Brushes.Yellow, 2));
+            if (DrawMode == "roi") DrawRegion(dc, g, new Pen(Brushes.Gold, 1.8), new SolidColorBrush(Color.FromArgb(24, 250, 204, 21)));
+            else DrawLine(dc, g, new Pen(Brushes.Gold, 2.0));
         }
     }
-    private void DrawRegion(DrawingContext dc, TriggerGeometry g, Pen pen) =>
-        dc.DrawRectangle(null, pen, new Rect(ToView(new(g.X1, g.Y1)), ToView(new(g.X2, g.Y2))));
+
+    private void DrawRegion(DrawingContext dc, TriggerGeometry g, Pen pen, Brush? fill = null) =>
+        dc.DrawRectangle(fill, pen, new Rect(ToView(new(g.X1, g.Y1)), ToView(new(g.X2, g.Y2))));
+
     private void DrawLine(DrawingContext dc, TriggerGeometry g, Pen pen)
     {
-        var a = ToView(new(g.X1, g.Y1)); var b = ToView(new(g.X2, g.Y2));
+        var a = ToView(new(g.X1, g.Y1));
+        var b = ToView(new(g.X2, g.Y2));
         dc.DrawLine(pen, a, b);
         var vector = b - a;
         if (vector.Length < 1) return;
@@ -144,12 +185,13 @@ public sealed class TrackingImageCanvas : FrameworkElement
         dc.DrawLine(pen, tip, tip - normal * 8 + vector * 5);
         dc.DrawLine(pen, tip, tip - normal * 8 - vector * 5);
     }
+
     private void Text(DrawingContext dc, string text, Point point, Brush color)
     {
         var formatted = new FormattedText(text, CultureInfo.GetCultureInfo("zh-CN"), FlowDirection.LeftToRight,
-            new Typeface("Microsoft YaHei UI"), 12, color, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-        dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(220, 20, 24, 28)), null,
-            new Rect(point, new Size(formatted.Width + 8, formatted.Height + 4)));
-        dc.DrawText(formatted, point + new Vector(4, 2));
+            new Typeface("Segoe UI, Microsoft YaHei UI"), 11.5, color, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(224, 15, 23, 42)), null,
+            new Rect(point, new Size(formatted.Width + 10, formatted.Height + 4)), 2, 2);
+        dc.DrawText(formatted, point + new Vector(5, 2));
     }
 }

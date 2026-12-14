@@ -6,9 +6,9 @@ using System.Windows.Media;
 namespace VisionInspection;
 
 /// <summary>
-/// 模块结果视图（海康式「模块结果」面板，代码构建、深色主题）：
-/// 上半部 = 结果树（结果名称 | 当前值：模块状态/耗时/判定 + 各输出值），
-/// 下半部 = 「当前结果」「历史结果」两个页签的表格。
+/// 模块结果视图（浅色工业工作站「模块数据」面板）：
+/// 上半部 = 结构化属性表（结果名称 | 当前值：模块状态/耗时/判定 + 各输出值），
+/// 下半部 = 「当前结果」「历史结果」两个页签的数据表格。
 /// 纯展示控件：数据由 MainWindow 注入（每轮流水线结果落地时刷新），不持有业务状态。
 /// </summary>
 public sealed class ModuleResultView : Grid
@@ -104,8 +104,11 @@ public sealed class ModuleResultView : Grid
 
     private readonly Grid _treeGrid = new()
     {
-        ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(118) }, new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } },
-        Margin = new Thickness(0, 2, 0, 6),
+        ColumnDefinitions =
+        {
+            new ColumnDefinition { Width = new GridLength(112) },
+            new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
+        },
     };
 
     private readonly DataGrid _currentGrid = NewResultGrid();
@@ -115,14 +118,40 @@ public sealed class ModuleResultView : Grid
     {
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        // DataGrid 自带滚动条——外层不能再套 ScrollViewer（横向滚动会给 Grid 无限宽度度量，Star 列塌缩、列头互叠）
-        var tabs = new TabControl { MinHeight = 188 };
+
+        var treeFrame = new Border
+        {
+            BorderBrush = ResourceBrush("BorderBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(3),
+            Background = ResourceBrush("PanelBrush"),
+            Margin = new Thickness(0, 0, 0, 8),
+            MaxHeight = 220,
+            Child = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = _treeGrid
+            }
+        };
+
+        var tabsBorder = new Border
+        {
+            BorderBrush = ResourceBrush("BorderBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(3),
+            Background = ResourceBrush("PanelBrush"),
+            MinHeight = 160
+        };
+        var tabs = new TabControl();
         tabs.Items.Add(new TabItem { Header = "当前结果", Content = _currentGrid });
         tabs.Items.Add(new TabItem { Header = "历史结果", Content = _historyGrid });
-        SetRow(_treeGrid, 0);
-        SetRow(tabs, 1);
-        Children.Add(_treeGrid);
-        Children.Add(tabs);
+        tabsBorder.Child = tabs;
+
+        SetRow(treeFrame, 0);
+        SetRow(tabsBorder, 1);
+        Children.Add(treeFrame);
+        Children.Add(tabsBorder);
         Update(null, Array.Empty<ModuleRunRecord>());
     }
 
@@ -134,43 +163,42 @@ public sealed class ModuleResultView : Grid
         RebuildHistoryGrid(history);
     }
 
-    // ===== 结果树 =====
-
     private void RebuildTree(ModuleRunRecord? current)
     {
         _treeGrid.Children.Clear();
         _treeGrid.RowDefinitions.Clear();
+        AddTreeHeaderRow();
         if (current is null)
         {
-            AddTreeRow(0, "尚未执行", "单次执行/连续执行后显示本模块结果", mutedName: true, mutedValue: true);
+            AddTreeRow(1, "尚未执行", "执行一次或连续运行后显示此节点指标", mutedName: true, mutedValue: true);
             return;
         }
 
         var values = current.Values;
         var hasError = values.ContainsKey("error")
             || (values.TryGetValue("decision", out var d) && d.Equals("ERROR", StringComparison.OrdinalIgnoreCase));
-        AddTreeHeaderRow();
         var row = 1;
-        AddTreeRow(row++, "模块状态", hasError ? "0（执行异常）" : "1（执行正常）", valueBrush: hasError ? ResourceBrush("NgBrush") : ResourceBrush("OkBrush"));
+        AddTreeRow(row++, "模块状态", hasError ? "执行异常" : "正常",
+            valueBrush: hasError ? ResourceBrush("NgBrush") : ResourceBrush("OkBrush"), boldValue: true);
         if (values.TryGetValue("elapsed_ms", out var elapsed))
         {
             AddTreeRow(row++, "耗时(ms)", elapsed);
         }
         foreach (var kv in EnumerateTreeValues(values))
         {
+            if (kv.Key == "elapsed_ms" || kv.Key.EndsWith("_json", StringComparison.Ordinal)) continue;
             var brush = kv.Key == "decision"
                 ? kv.Value switch
                 {
                     "OK" => ResourceBrush("OkBrush"),
                     "NG" => ResourceBrush("NgBrush"),
-                    _ => ResourceBrush("NgBrush"),
+                    _ => ResourceBrush("WarnBrush"),
                 }
                 : kv.Key == "error" ? ResourceBrush("NgBrush") : null;
-            AddTreeRow(row++, DisplayName(kv.Key), kv.Value, valueBrush: brush);
+            AddTreeRow(row++, DisplayName(kv.Key), kv.Value, valueBrush: brush, boldValue: kv.Key == "decision");
         }
     }
 
-    /// <summary>树行顺序：判定/耗时（已在表头行单独处理的除外）→ 其余按键插入顺序。</summary>
     private static IEnumerable<KeyValuePair<string, string>> EnumerateTreeValues(IReadOnlyDictionary<string, string> values) =>
         TreeFirstKeys.Where(values.ContainsKey).Select(k => new KeyValuePair<string, string>(k, values[k]))
             .Concat(values.Where(kv => !TreeFirstKeys.Contains(kv.Key)));
@@ -179,49 +207,84 @@ public sealed class ModuleResultView : Grid
     {
         var row = _treeGrid.RowDefinitions.Count;
         _treeGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var name = new TextBlock { Text = "结果名称", FontSize = 11, Foreground = ResourceBrush("MutedTextBrush"), Margin = new Thickness(0, 0, 6, 2) };
-        var value = new TextBlock { Text = "当前值", FontSize = 11, Foreground = ResourceBrush("MutedTextBrush"), Margin = new Thickness(0, 0, 0, 2) };
-        Grid.SetRow(name, row);
-        Grid.SetColumn(name, 0);
-        Grid.SetRow(value, row);
-        Grid.SetColumn(value, 1);
+        var bg = new Border
+        {
+            Background = ResourceBrush("SurfaceRaisedBrush"),
+            BorderBrush = ResourceBrush("BorderBrush"),
+            BorderThickness = new Thickness(0, 0, 0, 1)
+        };
+        SetRow(bg, row);
+        SetColumnSpan(bg, 2);
+        _treeGrid.Children.Add(bg);
+
+        var name = new TextBlock
+        {
+            Text = "结果项",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ResourceBrush("SecondaryTextBrush"),
+            Margin = new Thickness(8, 5, 6, 5)
+        };
+        var value = new TextBlock
+        {
+            Text = "当前值",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ResourceBrush("SecondaryTextBrush"),
+            Margin = new Thickness(8, 5, 8, 5)
+        };
+        SetRow(name, row);
+        SetColumn(name, 0);
+        SetRow(value, row);
+        SetColumn(value, 1);
         _treeGrid.Children.Add(name);
         _treeGrid.Children.Add(value);
     }
 
-    private void AddTreeRow(int row, string name, string value, bool mutedName = false, bool mutedValue = false, Brush? valueBrush = null)
+    private void AddTreeRow(int row, string name, string value, bool mutedName = false, bool mutedValue = false, Brush? valueBrush = null, bool boldValue = false)
     {
         while (_treeGrid.RowDefinitions.Count <= row)
         {
             _treeGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         }
+
+        var rowBg = new Border
+        {
+            Background = row % 2 == 0 ? ResourceBrush("SurfaceRaisedBrush") : Brushes.Transparent,
+            BorderBrush = ResourceBrush("BorderSubtleBrush"),
+            BorderThickness = new Thickness(0, 0, 0, 1)
+        };
+        SetRow(rowBg, row);
+        SetColumnSpan(rowBg, 2);
+        _treeGrid.Children.Add(rowBg);
+
         var nameText = new TextBlock
         {
             Text = name,
             FontSize = 11.5,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 1, 6, 1),
-            Foreground = mutedName ? ResourceBrush("MutedTextBrush") : ResourceBrush("TextBrush"),
-            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 4, 6, 4),
+            Foreground = mutedName ? ResourceBrush("MutedTextBrush") : ResourceBrush("SecondaryTextBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            ToolTip = name
         };
         var valueText = new TextBlock
         {
             Text = value,
             FontSize = 11.5,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 1, 0, 1),
+            FontWeight = boldValue ? FontWeights.SemiBold : FontWeights.Normal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 4, 8, 4),
             Foreground = mutedValue ? ResourceBrush("MutedTextBrush") : valueBrush ?? ResourceBrush("TextBrush"),
             TextWrapping = TextWrapping.Wrap,
         };
-        Grid.SetRow(nameText, row);
-        Grid.SetColumn(nameText, 0);
-        Grid.SetRow(valueText, row);
-        Grid.SetColumn(valueText, 1);
+        SetRow(nameText, row);
+        SetColumn(nameText, 0);
+        SetRow(valueText, row);
+        SetColumn(valueText, 1);
         _treeGrid.Children.Add(nameText);
         _treeGrid.Children.Add(valueText);
     }
-
-    // ===== 当前结果 / 历史结果 =====
 
     private void RebuildCurrentGrid(ModuleRunRecord? current)
     {
@@ -231,11 +294,12 @@ public sealed class ModuleResultView : Grid
         if (current is null) return;
         foreach (var kv in current.Values)
         {
+            if (kv.Key.EndsWith("_json", StringComparison.Ordinal)) continue;
             _currentGrid.Columns.Add(new DataGridTextColumn
             {
                 Header = DisplayName(kv.Key),
                 Binding = new Binding($"[{kv.Key}]"),
-                Width = new DataGridLength(96),
+                Width = new DataGridLength(92),
             });
         }
         _currentGrid.Items.Add(current.Values);
@@ -245,12 +309,12 @@ public sealed class ModuleResultView : Grid
     {
         _historyGrid.Columns.Clear();
         _historyGrid.Items.Clear();
-        _historyGrid.Columns.Add(SeqColumn("执行序号"));
+        _historyGrid.Columns.Add(SeqColumn("#"));
         _historyGrid.Columns.Add(new DataGridTextColumn
         {
             Header = "时间",
             Binding = new Binding("Time") { StringFormat = "HH:mm:ss.fff" },
-            Width = new DataGridLength(96),
+            Width = new DataGridLength(94),
         });
         _historyGrid.Columns.Add(new DataGridTextColumn
         {
@@ -269,10 +333,8 @@ public sealed class ModuleResultView : Grid
     {
         Header = header,
         Binding = new Binding("Seq"),
-        Width = new DataGridLength(56),
+        Width = new DataGridLength(48),
     };
-
-    // ===== 键名翻译与通用构建 =====
 
     /// <summary>输出键 → 展示名：收录键用中文，roi_{名}→检测项 名，match_{i}_{字段}→匹配{i}·字段，其余原样。</summary>
     public static string DisplayName(string key)
@@ -280,7 +342,6 @@ public sealed class ModuleResultView : Grid
         if (LabelMap.TryGetValue(key, out var label)) return label;
         if (key.StartsWith("roi_", StringComparison.Ordinal))
         {
-            // roi_{名} → 检测项 名；roi_{名}_text/conf/match → 检测项 名·识别文本/置信度/匹配（字符识别节点）
             var rest = key[4..];
             var sep = rest.LastIndexOf('_');
             if (sep > 0)
@@ -326,10 +387,9 @@ public sealed class ModuleResultView : Grid
         IsReadOnly = true,
         CanUserAddRows = false,
         HeadersVisibility = DataGridHeadersVisibility.Column,
-        Background = Brushes.Transparent,
         BorderThickness = new Thickness(0),
         SelectionMode = DataGridSelectionMode.Single,
-        ColumnWidth = new DataGridLength(96),
+        ColumnWidth = new DataGridLength(92),
         FontSize = 11.5,
     };
 

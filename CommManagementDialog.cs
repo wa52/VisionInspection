@@ -9,9 +9,8 @@ using VisionInspection.Comm;
 namespace VisionInspection;
 
 /// <summary>
-/// 通信管理窗口（设备级，VM 通信管理式）：通信设备列表 + 通信参数（协议/目标/端口/串口参数/自动重连/接收结束符）
-/// + 连接/断开/保存设备 + 发送测试 + 接收日志。支持 TCP客户端/TCP服务端/UDP/串口，ModBus通信 为占位。
-/// 独立链路归本窗口所有，关闭窗口即断开；生产闭环仍走 IPlcClient 接缝。
+/// 通信管理窗口（设备级）：通信设备列表 + 协议参数 + 连接/断开/保存设备 + 发送测试 + 接收日志。
+/// 支持 TCP客户端 / TCP服务端 / UDP / 串口，ModBus通信 为占位。
 /// </summary>
 public sealed class CommManagementDialog : Window
 {
@@ -19,9 +18,8 @@ public sealed class CommManagementDialog : Window
 
     private readonly CommDeviceStore? _store;
     private readonly Action<string> _log;
-    /// <summary>生产通信运行时（发送数据/接收数据节点持有链路时，本弹窗拒绝再连同一设备）。</summary>
     private readonly ICommRuntime? _commRuntime;
-    private readonly ListBox _deviceList = new();
+    private readonly ListBox _deviceList = new() { BorderThickness = new Thickness(0) };
     private readonly TextBlock _status = new();
     private readonly TextBox _name = new();
     private readonly ComboBox _protocol = new();
@@ -35,21 +33,18 @@ public sealed class CommManagementDialog : Window
     private readonly CheckBox _autoReconnect = new();
     private readonly TextBox _terminator = new();
     private readonly TextBox _sendText = new() { Text = "Hello" };
-    private readonly ListBox _receiveLog = new();
+    private readonly ListBox _receiveLog = new() { BorderThickness = new Thickness(0) };
     private readonly TextBlock _protocolHint = new();
     private readonly TextBlock _paramDeviceHeader = new();
-    private readonly Dictionary<Control, UIElement> _fields = new();
+    private readonly Dictionary<Control, FrameworkElement> _fieldHosts = new();
     private List<CommDevice> _devices = [];
     private List<DeviceItem> _items = [];
     private readonly List<(CommDevice Device, ICommLink Link)> _connected = [];
 
-    /// <summary>设备行条目：设备 + 连接开关状态（驱动开关勾选与「连接/断开」文案）。</summary>
     private sealed class DeviceItem : System.ComponentModel.INotifyPropertyChanged
     {
         public DeviceItem(CommDevice device) => Device = device;
-
         public CommDevice Device { get; }
-
         private bool _isConnected;
         public bool IsConnected
         {
@@ -61,61 +56,45 @@ public sealed class CommManagementDialog : Window
                 PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(SwitchText)));
             }
         }
-
-        public string SwitchText => IsConnected ? "断开" : "连接";
-
+        public string SwitchText => IsConnected ? "已连" : "连接";
         public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
     }
 
-    /// <summary>每设备独立链路（VM 式：多个设备可同时连接，切选中项不断开）。</summary>
+    private static Brush ResBrush(string key) =>
+        Application.Current?.TryFindResource(key) as Brush ?? Brushes.Black;
+
     private ICommLink? LinkOf(CommDevice device) =>
         _connected.FirstOrDefault(c => ReferenceEquals(c.Device, device)).Link;
 
     private void DisconnectDevice(CommDevice device)
     {
         var index = _connected.FindIndex(c => ReferenceEquals(c.Device, device));
-        if (index < 0)
-        {
-            return;
-        }
-
+        if (index < 0) return;
         var link = _connected[index].Link;
         _connected.RemoveAt(index);
         link.Dispose();
         MarkConnected(device, false);
     }
 
-    /// <summary>同步设备行开关显示（绑定翻转触发的 Checked/Unchecked 事件由守卫拦截，不会重复连断）。</summary>
     private void MarkConnected(CommDevice device, bool connected)
     {
         var item = _items.FirstOrDefault(i => ReferenceEquals(i.Device, device));
-        if (item is not null)
-        {
-            item.IsConnected = connected;
-        }
+        if (item is not null) item.IsConnected = connected;
     }
 
     private void DisposeAllLinks()
     {
         foreach (var entry in _connected)
         {
-            try { entry.Link.Dispose(); } catch { /* 退出清理，忽略单个链路释放异常 */ }
+            try { entry.Link.Dispose(); } catch { }
         }
-
         _connected.Clear();
     }
 
-    /// <summary>后台线程回显连接状态到状态栏（WPF 跨线程禁止直接改控件，统一调度）。</summary>
     private void SetStatus(string text)
     {
-        if (Dispatcher.CheckAccess())
-        {
-            _status.Text = text;
-        }
-        else
-        {
-            Dispatcher.BeginInvoke(() => _status.Text = text);
-        }
+        if (Dispatcher.CheckAccess()) _status.Text = text;
+        else Dispatcher.BeginInvoke(() => _status.Text = text);
     }
 
     public CommManagementDialog(Window owner, CommDeviceStore? store, Action<string> log, ICommRuntime? commRuntime = null)
@@ -126,27 +105,21 @@ public sealed class CommManagementDialog : Window
         _commRuntime = commRuntime;
         Title = "通信管理";
         Width = 980;
-        Height = 640;
-        MinWidth = 820;
-        MinHeight = 520;
+        Height = 660;
+        MinWidth = 840;
+        MinHeight = 540;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = (Brush)(Application.Current.TryFindResource("BgBrush") ?? Brushes.Black);
-        Foreground = (Brush)(Application.Current.TryFindResource("TextBrush") ?? Brushes.White);
+        Background = ResBrush("BgBrush");
+        Foreground = ResBrush("TextBrush");
         Content = BuildContent();
-        ApplyDarkListStyle(_deviceList, accentSelection: true);
-        ApplyDarkListStyle(_receiveLog);
         BuildDeviceListTemplate();
         _devices = store?.Load() ?? [];
         RefreshDeviceList(_devices.Count > 0 ? _devices[0] : null);
+        _status.Text = _devices.Count > 0 ? $"已加载 {_devices.Count} 个通信设备配置" : "暂无通信设备，点击左侧「添加」新建配置";
 
-        // 设备名称随输入实时写回选中设备（CommDevice.Name 发 PropertyChanged → 列表即时改名）
         _name.TextChanged += (_, _) =>
         {
-            if (SelectedDevice is not { } device || string.IsNullOrWhiteSpace(_name.Text))
-            {
-                return;
-            }
-
+            if (SelectedDevice is not { } device || string.IsNullOrWhiteSpace(_name.Text)) return;
             if (!string.Equals(device.Name, _name.Text, StringComparison.Ordinal))
             {
                 device.Name = _name.Text;
@@ -155,41 +128,19 @@ public sealed class CommManagementDialog : Window
         };
     }
 
-    /// <summary>ListBox 默认白底白字在深色主题下不可读；统一面板底色 + SelBrush 选中高亮。</summary>
-    private static void ApplyDarkListStyle(ListBox list, bool accentSelection = false)
-    {
-        list.Background = (Brush)(Application.Current.TryFindResource("PanelBrush") ?? Brushes.Transparent);
-        list.Foreground = (Brush)(Application.Current.TryFindResource("TextBrush") ?? Brushes.White);
-        list.BorderBrush = (Brush)(Application.Current.TryFindResource("BorderBrush") ?? Brushes.Gray);
-        var itemStyle = new Style(typeof(ListBoxItem));
-        itemStyle.Setters.Add(new Setter(BackgroundProperty, Brushes.Transparent));
-        itemStyle.Setters.Add(new Setter(ForegroundProperty, list.Foreground));
-        itemStyle.Setters.Add(new Setter(PaddingProperty, new Thickness(4, 2, 4, 2)));
-        itemStyle.Setters.Add(new Setter(BorderThicknessProperty, new Thickness(1)));
-        itemStyle.Setters.Add(new Setter(BorderBrushProperty, Brushes.Transparent));
-        var selected = new System.Windows.Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
-        selected.Setters.Add(new Setter(BackgroundProperty, (Brush)(Application.Current.TryFindResource("SelBrush") ?? Brushes.Navy)));
-        if (accentSelection)
-        {
-            // 设备列表：选中行加深蓝底 + 亮蓝描边，与未选中行明显区分（参数面板跟随此行设备）
-            selected.Setters.Add(new Setter(BorderBrushProperty, (Brush)(Application.Current.TryFindResource("AccentBrush") ?? Brushes.DodgerBlue)));
-        }
-
-        itemStyle.Triggers.Add(selected);
-        list.ItemContainerStyle = itemStyle;
-    }
-
-    /// <summary>设备行模板：连接开关（VM 式每设备开关，拨动即连/断该设备）+ 名称（协议类型）。</summary>
     private void BuildDeviceListTemplate()
     {
         var template = new DataTemplate();
-        var panel = new FrameworkElementFactory(typeof(StackPanel));
-        panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        var panel = new FrameworkElementFactory(typeof(DockPanel));
 
         var toggle = new FrameworkElementFactory(typeof(ToggleButton));
-        toggle.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 7, 0));
-        toggle.SetValue(FrameworkElement.MinWidthProperty, 56.0);
-        toggle.SetValue(FrameworkElement.HeightProperty, 22.0);
+        toggle.SetValue(DockPanel.DockProperty, Dock.Right);
+        toggle.SetValue(FrameworkElement.MarginProperty, new Thickness(8, 0, 0, 0));
+        toggle.SetValue(FrameworkElement.MinWidthProperty, 48.0);
+        toggle.SetValue(FrameworkElement.HeightProperty, 24.0);
+        toggle.SetValue(FrameworkElement.MinHeightProperty, 24.0);
+        toggle.SetValue(Control.PaddingProperty, new Thickness(6, 2, 6, 2));
+        toggle.SetValue(Control.FontSizeProperty, 11.0);
         toggle.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         toggle.SetBinding(ToggleButton.IsCheckedProperty, new Binding(nameof(DeviceItem.IsConnected)));
         toggle.SetBinding(ButtonBase.ContentProperty, new Binding(nameof(DeviceItem.SwitchText)));
@@ -197,7 +148,7 @@ public sealed class CommManagementDialog : Window
         toggle.AddHandler(ToggleButton.UncheckedEvent, new RoutedEventHandler(DeviceSwitch_Unchecked));
 
         var text = new FrameworkElementFactory(typeof(TextBlock));
-        text.SetBinding(TextBlock.TextProperty, new Binding(nameof(CommDevice.Display)));
+        text.SetBinding(TextBlock.TextProperty, new Binding("Device.Display"));
         text.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         text.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
         var textStyle = new Style(typeof(TextBlock));
@@ -214,7 +165,7 @@ public sealed class CommManagementDialog : Window
             },
             Value = true,
         };
-        boldWhenSelected.Setters.Add(new Setter(TextBlock.FontWeightProperty, FontWeights.Bold));
+        boldWhenSelected.Setters.Add(new Setter(TextBlock.FontWeightProperty, FontWeights.SemiBold));
         textStyle.Triggers.Add(boldWhenSelected);
         text.SetValue(FrameworkElement.StyleProperty, textStyle);
 
@@ -226,18 +177,15 @@ public sealed class CommManagementDialog : Window
 
     private async void DeviceSwitch_Checked(object sender, RoutedEventArgs e)
     {
-        if (sender is not ToggleButton { DataContext: DeviceItem item } || LinkOf(item.Device) is not null)
-        {
-            return; // 銶态同步引发的翻转（连接失败回弹等），非用户拨动
-        }
-
+        if (sender is not ToggleButton { DataContext: DeviceItem item } || LinkOf(item.Device) is not null) return;
         try
         {
-            _deviceList.SelectedItem = item; // 参数面板跟随，连接读的是该设备参数
+            _deviceList.SelectedItem = item;
             await ConnectDeviceCoreAsync(item.Device);
         }
         catch (Exception ex)
         {
+            MarkConnected(item.Device, false);
             SetStatus($"{item.Device.Name} 连接失败: {ex.Message}");
             _log($"[通信管理] {item.Device.Name} 连接失败: {ex.Message}");
         }
@@ -245,11 +193,7 @@ public sealed class CommManagementDialog : Window
 
     private void DeviceSwitch_Unchecked(object sender, RoutedEventArgs e)
     {
-        if (sender is not ToggleButton { DataContext: DeviceItem item } || LinkOf(item.Device) is null)
-        {
-            return; // 状态同步引发的翻转，非用户主动断开
-        }
-
+        if (sender is not ToggleButton { DataContext: DeviceItem item } || LinkOf(item.Device) is null) return;
         DisconnectDevice(item.Device);
         SetStatus($"{item.Device.Name} 已断开");
         _log($"[通信管理] 通信设备已断开: {item.Device.Name}");
@@ -257,108 +201,242 @@ public sealed class CommManagementDialog : Window
 
     private UIElement BuildContent()
     {
-        var root = new Grid { Margin = new Thickness(12) };
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(260) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var headerBar = new Border { Style = (Style)Application.Current.Resources["DialogHeaderBar"] };
+        var titles = new StackPanel();
+        titles.Children.Add(new TextBlock { Text = "通信设备与联调管理", FontSize = 14.5, FontWeight = FontWeights.SemiBold });
+        titles.Children.Add(new TextBlock
+        {
+            Text = "配置 TCP 客户端 / 服务端、UDP 与串口链路，支持多设备独立建链及报文收发测试",
+            FontSize = 11.5,
+            Foreground = ResBrush("MutedTextBrush"),
+            Margin = new Thickness(0, 2, 0, 0)
+        });
+        headerBar.Child = titles;
+        root.Children.Add(headerBar);
 
-        var left = new DockPanel();
-        var listHeader = new TextBlock { Text = "通信设备列表", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) };
-        DockPanel.SetDock(listHeader, Dock.Top);
-        left.Children.Add(listHeader);
-        var listButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
-        listButtons.Children.Add(Button("添加", AddDeviceAsync));
-        listButtons.Children.Add(Button("删除", DeleteDeviceAsync));
-        DockPanel.SetDock(listButtons, Dock.Bottom);
-        left.Children.Add(listButtons);
-        _deviceList.Margin = new Thickness(0, 0, 10, 0);
+        var body = new Grid { Margin = new Thickness(12, 10, 12, 10) };
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(272) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var leftCard = new Border { Style = (Style)Application.Current.Resources["Card"] };
+        var leftDock = new DockPanel();
+        var leftHeader = new Border
+        {
+            Background = ResBrush("SurfaceRaisedBrush"),
+            BorderBrush = ResBrush("BorderBrush"),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(10, 6, 8, 6)
+        };
+        var leftHeaderDock = new DockPanel();
+        var listButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        listButtons.Children.Add(ActionButton("添加", AddDeviceAsync));
+        listButtons.Children.Add(ActionButton("删除", DeleteDeviceAsync));
+        DockPanel.SetDock(listButtons, Dock.Right);
+        leftHeaderDock.Children.Add(listButtons);
+        leftHeaderDock.Children.Add(new TextBlock { Text = "设备列表", FontWeight = FontWeights.SemiBold, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center });
+        leftHeader.Child = leftHeaderDock;
+        DockPanel.SetDock(leftHeader, Dock.Top);
+        leftDock.Children.Add(leftHeader);
+
         _deviceList.SelectionChanged += DeviceList_SelectionChanged;
-        left.Children.Add(_deviceList);
-        Grid.SetColumn(left, 0);
-        grid.Children.Add(left);
+        leftDock.Children.Add(_deviceList);
+        leftCard.Child = leftDock;
+        body.Children.Add(leftCard);
 
-        var right = new DockPanel { Margin = new Thickness(8, 0, 0, 0) };
-        var paramPanel = new StackPanel();
-        BuildParameterPanel(paramPanel);
-        var scroll = new ScrollViewer { Content = paramPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        DockPanel.SetDock(scroll, Dock.Top);
-        right.Children.Add(scroll);
+        var rightGrid = new Grid();
+        rightGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(10) });
+        rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        var logHeader = new TextBlock { Text = "接收日志", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 10, 0, 4) };
-        DockPanel.SetDock(logHeader, Dock.Top);
-        right.Children.Add(logHeader);
-        _receiveLog.FontFamily = new FontFamily("Consolas");
-        right.Children.Add(_receiveLog);
-        Grid.SetColumn(right, 1);
-        grid.Children.Add(right);
+        rightGrid.Children.Add(BuildParamCard());
 
-        Grid.SetRow(grid, 0);
-        root.Children.Add(grid);
+        var logCard = BuildTerminalCard();
+        Grid.SetRow(logCard, 2);
+        rightGrid.Children.Add(logCard);
 
-        _status.Margin = new Thickness(0, 8, 0, 0);
-        _status.Foreground = Brushes.LightGray;
-        Grid.SetRow(_status, 1);
-        root.Children.Add(_status);
+        Grid.SetColumn(rightGrid, 2);
+        body.Children.Add(rightGrid);
+
+        Grid.SetRow(body, 1);
+        root.Children.Add(body);
+
+        var footer = new Border { Style = (Style)Application.Current.Resources["DialogFooterBar"] };
+        _status.Foreground = ResBrush("SecondaryTextBrush");
+        _status.FontSize = 11.5;
+        footer.Child = _status;
+        Grid.SetRow(footer, 2);
+        root.Children.Add(footer);
+
         return root;
     }
 
-    private void BuildParameterPanel(Panel panel)
+    private Border BuildParamCard()
     {
-        // 参数面板归属指示：这里编辑的是左侧列表选中行的设备（选中行有蓝底+描边+加粗标识）
-        _paramDeviceHeader.FontWeight = FontWeights.Bold;
-        _paramDeviceHeader.Foreground = (Brush)(Application.Current.TryFindResource("AccentBrush") ?? Brushes.DodgerBlue);
-        _paramDeviceHeader.Margin = new Thickness(0, 0, 0, 4);
-        panel.Children.Add(_paramDeviceHeader);
-        AddLabeled(panel, "设备名称", _name);
-        foreach (var protocol in Protocols)
-        {
-            _protocol.Items.Add(protocol);
-        }
+        var card = new Border { Style = (Style)Application.Current.Resources["Card"] };
+        var stack = new StackPanel();
 
+        var header = new Border
+        {
+            Background = ResBrush("SurfaceRaisedBrush"),
+            BorderBrush = ResBrush("BorderBrush"),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(12, 6, 10, 6)
+        };
+        var headerDock = new DockPanel();
+        var connectRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        connectRow.Children.Add(ActionButton("连接", ConnectAsync));
+        connectRow.Children.Add(ActionButton("断开", DisconnectAsync));
+        connectRow.Children.Add(ActionButton("保存设备", SaveDeviceAsync));
+        DockPanel.SetDock(connectRow, Dock.Right);
+        headerDock.Children.Add(connectRow);
+
+        _paramDeviceHeader.FontWeight = FontWeights.SemiBold;
+        _paramDeviceHeader.FontSize = 12.5;
+        _paramDeviceHeader.Foreground = ResBrush("TextBrush");
+        _paramDeviceHeader.VerticalAlignment = VerticalAlignment.Center;
+        headerDock.Children.Add(_paramDeviceHeader);
+        header.Child = headerDock;
+        stack.Children.Add(header);
+
+        var form = new StackPanel { Margin = new Thickness(12, 10, 12, 12) };
+        foreach (var protocol in Protocols) _protocol.Items.Add(protocol);
         _protocol.SelectionChanged += (_, _) => RefreshProtocolFields();
-        AddLabeled(panel, "协议类型", _protocol);
-        _protocolHint.Foreground = Brushes.Gray;
-        _protocolHint.TextWrapping = TextWrapping.Wrap;
-        _protocolHint.Margin = new Thickness(0, 0, 0, 2);
-        panel.Children.Add(_protocolHint);
-        AddLabeled(panel, "目标IP (客户端/UDP)", _host);
-        AddLabeled(panel, "端口 (连接/监听/本地)", _port);
-        AddLabeled(panel, "串口名", _serialPortName);
-        AddLabeled(panel, "波特率", _baudRate);
-        AddLabeled(panel, "数据位", _dataBits);
+
         _parity.Items.Add("无校验");
         _parity.Items.Add("偶校验");
         _parity.Items.Add("奇校验");
-        AddLabeled(panel, "校验位", _parity);
         _stopBits.Items.Add("1 位");
         _stopBits.Items.Add("2 位");
-        AddLabeled(panel, "停止位", _stopBits);
-        _autoReconnect.Content = "自动重连";
-        _autoReconnect.Height = 28;
-        _autoReconnect.Margin = new Thickness(0, 7, 0, 2);
-        panel.Children.Add(_autoReconnect);
-        AddLabeled(panel, "接收结束符 (\\r\\n / \\n)", _terminator);
 
-        var connectRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-        connectRow.Children.Add(Button("连接", ConnectAsync));
-        connectRow.Children.Add(Button("断开", DisconnectAsync));
-        connectRow.Children.Add(Button("保存设备", SaveDeviceAsync));
-        panel.Children.Add(connectRow);
+        form.Children.Add(TwoColRow(WrapField("设备名称", _name), WrapField("协议类型", _protocol), topMargin: 0));
 
-        var sendRow = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
-        var sendButton = Button("发送", SendAsync);
-        DockPanel.SetDock(sendButton, Dock.Right);
-        sendRow.Children.Add(sendButton);
-        _sendText.Height = 28;
-        sendRow.Children.Add(_sendText);
-        panel.Children.Add(sendRow);
+        var hintBorder = new Border
+        {
+            Background = ResBrush("SurfaceRaisedBrush"),
+            BorderBrush = ResBrush("BorderSubtleBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(2),
+            Padding = new Thickness(9, 5, 9, 5),
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+        _protocolHint.Foreground = ResBrush("MutedTextBrush");
+        _protocolHint.FontSize = 11.5;
+        _protocolHint.TextWrapping = TextWrapping.Wrap;
+        hintBorder.Child = _protocolHint;
+        form.Children.Add(hintBorder);
+
+        form.Children.Add(TwoColRow(
+            WrapField("目标 IP (客户端 / UDP)", _host),
+            WrapField("端口号 (连接 / 监听 / 本地)", _port)));
+
+        form.Children.Add(TwoColRow(
+            WrapField("串口号 (如 COM1)", _serialPortName),
+            WrapField("波特率", _baudRate)));
+
+        form.Children.Add(TwoColRow(
+            WrapField("数据位", _dataBits),
+            WrapField("校验位", _parity)));
+
+        form.Children.Add(TwoColRow(
+            WrapField("停止位", _stopBits),
+            new Border { Visibility = Visibility.Collapsed }));
+
+        _autoReconnect.Content = "断线后自动尝试重连";
+        _autoReconnect.MinHeight = 28;
+        _autoReconnect.VerticalContentAlignment = VerticalAlignment.Center;
+        form.Children.Add(TwoColRow(
+            WrapField("接收结束符 (如 \\r\\n 或 \\n)", _terminator),
+            WrapField("连接保持策略", _autoReconnect)));
+
+        stack.Children.Add(form);
+        card.Child = stack;
         RefreshProtocolFields();
+        return card;
     }
 
-    /// <summary>按协议类型显隐参数行：TCP客户端/UDP 显示目标IP，TCP服务端只显示端口（绑定全部网卡），串口显示串口参数；并更新协议方向提示。</summary>
+    private Border BuildTerminalCard()
+    {
+        var card = new Border { Style = (Style)Application.Current.Resources["Card"] };
+        var dock = new DockPanel();
+
+        var topBar = new Border
+        {
+            Background = ResBrush("SurfaceRaisedBrush"),
+            BorderBrush = ResBrush("BorderBrush"),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(12, 6, 10, 6)
+        };
+        var barGrid = new Grid();
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        barGrid.Children.Add(new TextBlock
+        {
+            Text = "报文收发联调",
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 12.5,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        Grid.SetColumn(_sendText, 2);
+        barGrid.Children.Add(_sendText);
+
+        var sendBtn = ActionButton("发送", SendAsync);
+        sendBtn.Margin = new Thickness(6, 0, 4, 0);
+        Grid.SetColumn(sendBtn, 3);
+        barGrid.Children.Add(sendBtn);
+
+        var clearBtn = ActionButton("清空", () => { _receiveLog.Items.Clear(); return Task.CompletedTask; });
+        Grid.SetColumn(clearBtn, 4);
+        barGrid.Children.Add(clearBtn);
+
+        topBar.Child = barGrid;
+        DockPanel.SetDock(topBar, Dock.Top);
+        dock.Children.Add(topBar);
+
+        _receiveLog.FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI");
+        _receiveLog.FontSize = 11.5;
+        dock.Children.Add(_receiveLog);
+        card.Child = dock;
+        return card;
+    }
+
+    private StackPanel WrapField(string label, Control control)
+    {
+        var host = new StackPanel();
+        host.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            Foreground = ResBrush("SecondaryTextBrush"),
+            Margin = new Thickness(0, 0, 0, 4)
+        });
+        host.Children.Add(control);
+        _fieldHosts[control] = host;
+        return host;
+    }
+
+    private static Grid TwoColRow(UIElement left, UIElement right, double topMargin = 8)
+    {
+        var grid = new Grid { Margin = new Thickness(0, topMargin, 0, 0) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(left, 0);
+        Grid.SetColumn(right, 2);
+        grid.Children.Add(left);
+        grid.Children.Add(right);
+        return grid;
+    }
+
     private void RefreshProtocolFields()
     {
         var protocol = _protocol.SelectedItem as string;
@@ -366,15 +444,19 @@ public sealed class CommManagementDialog : Window
         var showHost = string.Equals(protocol, "TCP客户端", StringComparison.Ordinal) || string.Equals(protocol, "UDP", StringComparison.Ordinal);
         SetVisible([_host], showHost);
         SetVisible([_port], !isSerial);
+        if (_fieldHosts.TryGetValue(_port, out var portHost))
+        {
+            Grid.SetColumn(portHost, showHost ? 2 : 0);
+        }
         SetVisible([_serialPortName, _baudRate, _dataBits, _parity, _stopBits], isSerial);
         _protocolHint.Text = protocol switch
         {
-            "TCP客户端" => "本机作为客户端主动连接 目标IP:端口，对端须先开启服务端；要被对端接入请改选「TCP服务端」。",
-            "TCP服务端" => "本机监听 端口（绑定 0.0.0.0 全部网卡，对端连本机任意 IP 均可接入），等待对端作为客户端接入。",
-            "UDP" => "绑定本地 端口 收包；目标IP 为发送目标（留空=回发最近来包对端）。",
-            "串口" => "打开本机串口收发（COM 名/波特率/校验等参数）。",
-            null => "请选择协议类型。",
-            _ => "暂未支持（真实 PLC 协议待品牌确认）。",
+            "TCP客户端" => "本机作为客户端主动连接「目标 IP : 端口」，对端须先启动监听；如需被对端主动接入请改选「TCP服务端」。",
+            "TCP服务端" => "本机在指定端口监听（绑定 0.0.0.0 全部网卡），等待外部客户端接入。",
+            "UDP" => "绑定本地端口收包；目标 IP 为发送目标（留空则回发给最近一次来包对端）。",
+            "串口" => "打开本机物理或虚拟串口收发数据，请核对 COM 名称、波特率及校验参数。",
+            null => "请选择通信协议类型。",
+            _ => "ModBus 协议当前为扩展占位（待现场 PLC 品牌与寄存器规范确认）。",
         };
     }
 
@@ -382,32 +464,24 @@ public sealed class CommManagementDialog : Window
     {
         foreach (var control in controls)
         {
-            if (_fields.TryGetValue(control, out var label))
+            if (_fieldHosts.TryGetValue(control, out var host))
             {
-                label.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+                host.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+                if (host.Parent is Grid rowGrid)
+                {
+                    var anyChildVisible = rowGrid.Children.Cast<UIElement>().Any(c => c.Visibility == Visibility.Visible);
+                    rowGrid.Visibility = anyChildVisible ? Visibility.Visible : Visibility.Collapsed;
+                }
             }
-
-            control.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 
-    private void AddLabeled(Panel panel, string label, Control control)
+    private Button ActionButton(string text, Func<Task> action)
     {
-        panel.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 7, 0, 2) });
-        control.Height = 28;
-        panel.Children.Add(control);
-        _fields[control] = panel.Children[^2];
-    }
-
-    private Button Button(string text, Func<Task> action)
-    {
-        var button = new Button { Content = text, Margin = new Thickness(3), Padding = new Thickness(10, 4, 10, 4) };
+        var button = new Button { Content = text, Margin = new Thickness(2, 0, 2, 0) };
         button.Click += async (_, _) =>
         {
-            try
-            {
-                await action();
-            }
+            try { await action(); }
             catch (Exception ex)
             {
                 _status.Text = ex.Message;
@@ -423,25 +497,17 @@ public sealed class CommManagementDialog : Window
         _deviceList.ItemsSource = null;
         _deviceList.ItemsSource = _items;
         _deviceList.SelectedItem = selected is null ? null : _items.FirstOrDefault(i => ReferenceEquals(i.Device, selected));
-        if (selected is null && _items.Count > 0)
-        {
-            _deviceList.SelectedIndex = 0;
-        }
+        if (selected is null && _items.Count > 0) _deviceList.SelectedIndex = 0;
     }
 
-    private void DeviceList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        // 链路按设备独立持有，切换选中项不断开连接
-        LoadSelectedToFields();
-    }
+    private void DeviceList_SelectionChanged(object sender, SelectionChangedEventArgs e) => LoadSelectedToFields();
 
     private CommDevice? SelectedDevice => (_deviceList.SelectedItem as DeviceItem)?.Device;
 
-    /// <summary>参数面板归属指示：当前编辑的是哪台设备（选中变更/实时改名都跟随刷新）。</summary>
     private void UpdateParamDeviceHeader()
     {
         var device = SelectedDevice;
-        _paramDeviceHeader.Text = device is null ? "参数设备：（未选中）" : $"参数设备：{device.Display}";
+        _paramDeviceHeader.Text = device is null ? "当前编辑：（未选择设备）" : $"当前编辑：{device.Display}";
     }
 
     private void LoadSelectedToFields()
@@ -495,7 +561,7 @@ public sealed class CommManagementDialog : Window
         _devices.Add(device);
         _store?.Save(_devices);
         RefreshDeviceList(device);
-        _status.Text = "已添加设备（默认 TCP客户端，保存前请填写参数）";
+        _status.Text = $"已新建「{device.Name}」（默认 TCP客户端，请确认参数后保存或连接）";
         return Task.CompletedTask;
     }
 
@@ -503,7 +569,7 @@ public sealed class CommManagementDialog : Window
     {
         if (SelectedDevice is not { } device)
         {
-            _status.Text = "请先选择要删除的设备";
+            _status.Text = "请先在左侧列表选择要删除的设备";
             return Task.CompletedTask;
         }
 
@@ -511,7 +577,7 @@ public sealed class CommManagementDialog : Window
         _devices.Remove(device);
         _store?.Save(_devices);
         RefreshDeviceList(null);
-        _status.Text = $"已删除设备: {device.Name}";
+        _status.Text = $"已删除设备：{device.Name}";
         return Task.CompletedTask;
     }
 
@@ -526,8 +592,7 @@ public sealed class CommManagementDialog : Window
         FillDeviceFromFields(device);
         UpdateParamDeviceHeader();
         _store?.Save(_devices);
-        // 名称/参数经 PropertyChanged 与字段写回已实时呈现，这里只落盘；不重建列表（否则会误断活动链路）
-        _status.Text = "设备配置已保存";
+        _status.Text = $"设备配置已保存：{device.Name}";
         _log($"[通信管理] 设备已保存: {device.Name} ({DescribeDevice(device)})");
         return Task.CompletedTask;
     }
@@ -539,11 +604,9 @@ public sealed class CommManagementDialog : Window
             _status.Text = "请先选择设备";
             return Task.CompletedTask;
         }
-
         return ConnectDeviceCoreAsync(device);
     }
 
-    /// <summary>连接指定设备（「连接」按钮与设备行开关共用）：重复点连接=按新参数重连。</summary>
     private async Task ConnectDeviceCoreAsync(CommDevice device)
     {
         FillDeviceFromFields(device);
@@ -551,19 +614,17 @@ public sealed class CommManagementDialog : Window
         _store?.Save(_devices);
         if (string.Equals(device.Protocol, "ModBus通信", StringComparison.Ordinal))
         {
-            _status.Text = "协议 ModBus通信 暂未支持（真实 PLC 协议待品牌确认）";
+            _status.Text = "ModBus通信 暂未启用（待现场 PLC 协议确认）";
             return;
         }
-
         if (string.Equals(device.Protocol, "TCP客户端", StringComparison.Ordinal) && string.IsNullOrWhiteSpace(device.Host))
         {
-            _status.Text = "目标IP 不能为空（TCP客户端 需指定对端 IP；要被对端接入请改选「TCP服务端」）";
+            _status.Text = "目标 IP 不能为空（TCP客户端 需指定对端地址）";
             return;
         }
-
         if (_commRuntime?.IsHeld(device.Name) == true)
         {
-            _status.Text = $"设备「{device.Name}」正被方案的发送/接收数据节点占用（生产链路），请先停用相关节点";
+            _status.Text = $"设备「{device.Name}」正被流程中的发送/接收数据节点占用，请先停用对应节点";
             _log($"[通信管理] 拒绝连接 {device.Name}: 设备被方案的发送/接收数据节点占用");
             return;
         }
@@ -632,13 +693,13 @@ public sealed class CommManagementDialog : Window
         var link = LinkOf(device);
         if (link is null)
         {
-            _status.Text = $"{device.Name} 未连接，请先打开设备行「连接」开关";
+            _status.Text = $"{device.Name} 未连接，请先开启设备连接";
             return;
         }
 
         await link.SendTextAsync(_sendText.Text);
         AppendReceive($">> {_sendText.Text}");
-        _status.Text = $"已发送到 {device.Name}: {_sendText.Text}";
+        _status.Text = $"已发送至 {device.Name}: {_sendText.Text}";
     }
 
     private void AppendReceive(string line)
@@ -650,18 +711,10 @@ public sealed class CommManagementDialog : Window
         }
 
         _receiveLog.Items.Add($"[{DateTime.Now:HH:mm:ss.fff}] {line}");
-        while (_receiveLog.Items.Count > 200)
-        {
-            _receiveLog.Items.RemoveAt(0);
-        }
-
-        if (_receiveLog.Items.Count > 0)
-        {
-            _receiveLog.ScrollIntoView(_receiveLog.Items[^1]);
-        }
+        while (_receiveLog.Items.Count > 200) _receiveLog.Items.RemoveAt(0);
+        if (_receiveLog.Items.Count > 0) _receiveLog.ScrollIntoView(_receiveLog.Items[^1]);
     }
 
-    /// <summary>校验位显示↔存储映射（comm.json 恒存 SDK 英文名，旧文件兼容）。</summary>
     private static string DisplayParity(string? stored) => stored?.Trim() switch
     {
         "Even" => "偶校验",
@@ -676,11 +729,14 @@ public sealed class CommManagementDialog : Window
         _ => "None",
     };
 
-    private static string DisplayStopBits(string? stored) => string.Equals(stored, "Two", StringComparison.OrdinalIgnoreCase) ? "2 位" : "1 位";
+    private static string DisplayStopBits(string? stored) =>
+        string.Equals(stored, "Two", StringComparison.OrdinalIgnoreCase) ? "2 位" : "1 位";
 
-    private static string StoredStopBits(string? display) => string.Equals(display, "2 位", StringComparison.Ordinal) ? "Two" : "One";
+    private static string StoredStopBits(string? display) =>
+        string.Equals(display, "2 位", StringComparison.Ordinal) ? "Two" : "One";
 
-    private static double Number(string? value, double fallback) => double.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : fallback;
+    private static double Number(string? value, double fallback) =>
+        double.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : fallback;
 
     protected override void OnClosed(EventArgs e)
     {

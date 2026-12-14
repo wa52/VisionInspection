@@ -234,46 +234,33 @@ public partial class MainWindow
 	{
 		_editorPanel = panel;
 		_paramBoxes = new Dictionary<string, TextBox>();
-		AddInspectorLabel("类型", TypeDisplay(rn.Type) + " (" + rn.Type + ")");
-		DockPanel dockPanel = new DockPanel
+
+		var metaCard = new Border
 		{
-			Margin = new Thickness(0.0, 8.0, 0.0, 0.0)
+			Background = (Brush)FindResource("SurfaceRaisedBrush"),
+			BorderBrush = (Brush)FindResource("BorderBrush"),
+			BorderThickness = new Thickness(1),
+			CornerRadius = new CornerRadius(3),
+			Padding = new Thickness(10, 8, 10, 8),
+			Margin = new Thickness(0, 0, 0, 10)
 		};
-		dockPanel.Children.Add(new TextBlock
-		{
-			Text = "名称",
-			Width = 44.0,
-			Foreground = (Brush)FindResource("MutedTextBrush"),
-			VerticalAlignment = VerticalAlignment.Center
-		});
-		TextBox nameBox = new TextBox
-		{
-			Text = rn.Name
-		};
-		nameBox.LostFocus += delegate
-		{
-			RenameNode(rn, nameBox.Text);
-		};
-		nameBox.KeyDown += delegate(object _, KeyEventArgs e)
-		{
-			//IL_0002: Unknown result type (might be due to invalid IL or missing references)
-			//IL_0008: Invalid comparison between Unknown and I4
-			if ((int)e.Key == 6)
-			{
-				Keyboard.ClearFocus();
-			}
-		};
-		dockPanel.Children.Add(nameBox);
-		EditorPanel.Children.Add(dockPanel);
-		StackPanel stackPanel = new StackPanel
-		{
-			Orientation = Orientation.Horizontal,
-			Margin = new Thickness(0.0, 6.0, 0.0, 0.0)
-		};
+		var metaStack = new StackPanel();
+		var topMeta = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+		Button btnDown = new Button { Content = "下移", Margin = new Thickness(4, 0, 0, 0) };
+		btnDown.Click += delegate { MoveNode(rn, 1); };
+		DockPanel.SetDock(btnDown, Dock.Right);
+		topMeta.Children.Add(btnDown);
+
+		Button btnUp = new Button { Content = "上移", Margin = new Thickness(8, 0, 0, 0) };
+		btnUp.Click += delegate { MoveNode(rn, -1); };
+		DockPanel.SetDock(btnUp, Dock.Right);
+		topMeta.Children.Add(btnUp);
+
 		CheckBox checkBox = new CheckBox
 		{
 			IsChecked = rn.Enabled,
-			Content = "启用",
+			Content = "启用此节点",
+			FontWeight = FontWeights.SemiBold,
 			VerticalAlignment = VerticalAlignment.Center
 		};
 		checkBox.Checked += delegate
@@ -288,37 +275,38 @@ public partial class MainWindow
 			RefreshNodeTree();
 			ApplyNodeEnabledHot(rn);
 		};
-		stackPanel.Children.Add(checkBox);
-		EditorPanel.Children.Add(stackPanel);
-		StackPanel stackPanel2 = new StackPanel
+		DockPanel.SetDock(checkBox, Dock.Right);
+		topMeta.Children.Add(checkBox);
+
+		topMeta.Children.Add(new TextBlock
 		{
-			Orientation = Orientation.Horizontal,
-			Margin = new Thickness(0.0, 6.0, 0.0, 0.0)
-		};
-		Button button = new Button
+			Text = TypeDisplay(rn.Type),
+			FontSize = 12,
+			Foreground = (Brush)FindResource("SecondaryTextBrush"),
+			VerticalAlignment = VerticalAlignment.Center,
+			TextTrimming = TextTrimming.CharacterEllipsis
+		});
+		metaStack.Children.Add(topMeta);
+
+		DockPanel nameRow = new DockPanel();
+		nameRow.Children.Add(new TextBlock
 		{
-			Content = "上移",
-			Width = 64.0,
-			Height = 26.0,
-			Margin = new Thickness(0.0, 0.0, 6.0, 0.0)
-		};
-		button.Click += delegate
+			Text = "节点名称",
+			Width = 60.0,
+			FontSize = 12,
+			Foreground = (Brush)FindResource("SecondaryTextBrush"),
+			VerticalAlignment = VerticalAlignment.Center
+		});
+		TextBox nameBox = new TextBox { Text = rn.Name };
+		nameBox.LostFocus += delegate { RenameNode(rn, nameBox.Text); };
+		nameBox.KeyDown += delegate(object _, KeyEventArgs e)
 		{
-			MoveNode(rn, -1);
+			if ((int)e.Key == 6) Keyboard.ClearFocus();
 		};
-		Button button2 = new Button
-		{
-			Content = "下移",
-			Width = 64.0,
-			Height = 26.0
-		};
-		button2.Click += delegate
-		{
-			MoveNode(rn, 1);
-		};
-		stackPanel2.Children.Add(button);
-		stackPanel2.Children.Add(button2);
-		EditorPanel.Children.Add(stackPanel2);
+		nameRow.Children.Add(nameBox);
+		metaStack.Children.Add(nameRow);
+		metaCard.Child = metaStack;
+		EditorPanel.Children.Add(metaCard);
 		if (rn.Type == "RealtimeTracking")
 		{
 			ShowTrackingEditor(rn);
@@ -391,83 +379,82 @@ public partial class MainWindow
 				: NodeRois.ParseOwn(rn.Params.GetValueOrDefault("own_rois")).Select(r => r.Name).ToList();
 			bool flag = roiNames.Count > 0;
 
-			DockPanel dockPanel2 = new DockPanel
+			var roiCard = new Border
 			{
-				Margin = new Thickness(0.0, 14.0, 0.0, 0.0)
+				Background = (Brush)FindResource("SurfaceRaisedBrush"),
+				BorderBrush = (Brush)FindResource("BorderBrush"),
+				BorderThickness = new Thickness(1),
+				CornerRadius = new CornerRadius(3),
+				Padding = new Thickness(10),
+				Margin = new Thickness(0, 14, 0, 0)
 			};
+			var roiStack = new StackPanel();
+			DockPanel dockPanel2 = new DockPanel();
+			var drawContent = new StackPanel { Orientation = Orientation.Horizontal };
+			var drawIcon = UiIcon.Create("Region", 14);
+			drawIcon.Margin = new Thickness(0, 0, 5, 0);
+			drawContent.Children.Add(drawIcon);
+			drawContent.Children.Add(new TextBlock { Text = "绘制区域", FontSize = 12 });
+			Button button3 = new Button
+			{
+				Padding = new Thickness(9, 3, 9, 3),
+				MinHeight = 26,
+				HorizontalAlignment = HorizontalAlignment.Right,
+				Content = drawContent,
+				ToolTip = "绘制 ROI：开启后在中间图像区拖拽画框（框只作用于本节点，可多框；点击已有框可移动/缩放/旋转，右键删除；再点一次退出）"
+			};
+			DockPanel.SetDock(button3, Dock.Right);
+			button3.Apply(delegate(Button b)
+			{
+				b.Click += delegate { ToggleRoiDraw(rn, dialog); };
+			});
+			dockPanel2.Children.Add(button3);
 			dockPanel2.Children.Add(new TextBlock
 			{
 				Text = "检测区域 (ROI)",
-				FontWeight = FontWeights.Bold,
+				FontWeight = FontWeights.SemiBold,
+				FontSize = 12.5,
 				VerticalAlignment = VerticalAlignment.Center
 			});
-			Button button3 = new Button
-			{
-				Width = 30.0,
-				Height = 26.0,
-				HorizontalAlignment = HorizontalAlignment.Right,
-				Content = new TextBlock
-				{
-					Text = "\ue7a8",
-					FontFamily = new FontFamily("Segoe MDL2 Assets"),
-					FontSize = 14.0
-				},
-				ToolTip = "绘制 ROI：开启后在中间图像区拖拽画框（框只作用于本节点，可多框；点击已有框可移动/缩放/旋转，右键删除；再点一次退出）"
-			};
-			ToolTipService.SetPlacement((DependencyObject)(object)button3, PlacementMode.Bottom);
-			ToolTipService.SetHorizontalOffset((DependencyObject)(object)button3, 16.0);
-			button3.Apply(delegate(Button b)
-			{
-				b.Click += delegate
-				{
-					ToggleRoiDraw(rn, dialog);
-				};
-			});
-			dockPanel2.Children.Add(button3);
-			EditorPanel.Children.Add(dockPanel2);
+			roiStack.Children.Add(dockPanel2);
+
 			TextBlock textBlock = new TextBlock
 			{
 				Text = flag
-					? ("本节点 ROI: " + string.Join("、", roiNames) + "（私有，仅作用于本节点）")
-					: "本节点暂无 ROI（全图检测；点绘制按钮画框）",
+					? ("当前区域：" + string.Join("、", roiNames))
+					: "当前未限定区域（默认全图检测）",
 				TextWrapping = TextWrapping.Wrap,
 				Foreground = (Brush)FindResource("MutedTextBrush"),
-				FontSize = 11.0,
-				Margin = new Thickness(0.0, 4.0, 0.0, 0.0)
+				FontSize = 11.5,
+				Margin = new Thickness(0.0, 6.0, 0.0, 6.0)
 			};
-			EditorPanel.Children.Add(textBlock);
+			roiStack.Children.Add(textBlock);
+
+			var roiActions = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
 			if (!isContour)
 			{
-				EditorPanel.Children.Add(new Button
+				roiActions.Children.Add(new Button
 				{
 					Content = "检测项管理（本节点）",
-					Height = 26.0,
-					Margin = new Thickness(0.0, 6.0, 0.0, 0.0),
-					HorizontalAlignment = HorizontalAlignment.Left,
+					Margin = new Thickness(0.0, 0.0, 6.0, 4.0),
 					ToolTip = "管理独属于本节点的检测项（一个检测项=一个检测区域）：新建/重命名/删除"
 				}.Apply(delegate(Button c)
 				{
-					c.Click += delegate
-					{
-						OpenRoiManager(rn, dialog);
-					};
+					c.Click += delegate { OpenRoiManager(rn, dialog); };
 				}));
 			}
 			if (rn.Type is "ContourMatch" or "FastMatch")
 			{
-				EditorPanel.Children.Add(new Button
+				roiActions.Children.Add(new Button
 				{
 					Content = "创建模板（轮廓建模）",
-					Height = 26.0,
-					Margin = new Thickness(0.0, 6.0, 0.0, 0.0),
-					HorizontalAlignment = HorizontalAlignment.Left,
-                    ToolTip = "打开建模弹窗：已有模板会自动回填模板图/框选区域/基准点/参数，直接调参（滤波Sigma/建模边缘阈值/层数）→ 提取预览 → 保存即可更新模板"
+					Margin = new Thickness(0.0, 0.0, 6.0, 4.0),
+					ToolTip = "打开建模弹窗：已有模板会自动回填模板图/框选区域/基准点/参数，直接调参 → 提取预览 → 保存即可更新模板"
 				}.Apply(delegate(Button c)
 				{
 					c.Click += delegate
 					{
-						ContourTemplateDialog templateDialog = new(this, rn, dialog);
-						templateDialog.Owner = dialog;
+						ContourTemplateDialog templateDialog = new(this, rn, dialog) { Owner = dialog };
 						templateDialog.Show();
 						templateDialog.Activate();
 					};
@@ -475,51 +462,31 @@ public partial class MainWindow
 			}
 			if (rn.Type == "CharRec")
 			{
-				EditorPanel.Children.Add(new Button
+				roiActions.Children.Add(new Button
 				{
 					Content = "字符训练（建字模）",
-					Height = 26.0,
-					Margin = new Thickness(0.0, 6.0, 0.0, 0.0),
-					HorizontalAlignment = HorizontalAlignment.Left,
-					ToolTip = "打开训练弹窗：样本图上框选单个字符 → 输入标签 → 保存字模（归一化 32×48 存入字模库，同字符可多采样）；预处理参数与本节点一致"
+					Margin = new Thickness(0.0, 0.0, 6.0, 4.0),
+					ToolTip = "打开训练弹窗：样本图上框选单个字符 → 输入标签 → 保存字模（归一化 32×48 存入字模库）"
 				}.Apply(delegate(Button c)
 				{
 					c.Click += delegate
 					{
-						CharTemplateDialog charDialog = new(this, rn, dialog);
-						charDialog.Owner = dialog;
+						CharTemplateDialog charDialog = new(this, rn, dialog) { Owner = dialog };
 						charDialog.Show();
 						charDialog.Activate();
 					};
 				}));
 			}
-			if (rn.Type == "PositionCorrection")
-			{
-				EditorPanel.Children.Add(new TextBlock
-				{
-					Text = "定位失败 → 本节点 ERROR 停线；未创建基准 → 透传不修正",
-					TextWrapping = TextWrapping.Wrap,
-					Foreground = (Brush)FindResource("MutedTextBrush"),
-					FontSize = 11.0,
-					Margin = new Thickness(0.0, 8.0, 0.0, 0.0)
-				});
-			}
-			EditorPanel.Children.Add(new Button
+			roiActions.Children.Add(new Button
 			{
 				Content = "清除本节点 ROI（全图检测）",
-				Width = 150.0,
-				Height = 24.0,
-				Margin = new Thickness(0.0, 6.0, 0.0, 0.0),
-				HorizontalAlignment = HorizontalAlignment.Left,
+				Margin = new Thickness(0.0, 0.0, 0.0, 4.0),
 				IsEnabled = flag
 			}.Apply(delegate(Button c)
 			{
 				c.Click += delegate
 				{
-					if (_roiDrawMode && _roiDrawNode == rn)
-					{
-						ExitRoiDrawMode();
-					}
+					if (_roiDrawMode && _roiDrawNode == rn) ExitRoiDrawMode();
 					if (rn.Type == "CircleFind")
 					{
 						WriteOwnRings(rn, new List<(string, RoiRing)>());
@@ -534,14 +501,21 @@ public partial class MainWindow
 					RenderRoiOverlay();
 				};
 			}));
+			roiStack.Children.Add(roiActions);
+			roiCard.Child = roiStack;
+			EditorPanel.Children.Add(roiCard);
 			dialog.RegisterRoiControls(button3, textBlock);
 		}
+		EditorPanel.Children.Add(new Border
+		{
+			Height = 1,
+			Background = (Brush)FindResource("BorderSubtleBrush"),
+			Margin = new Thickness(0, 16, 0, 12)
+		});
 		EditorPanel.Children.Add(new Button
 		{
 			Content = "删除此节点",
-			Margin = new Thickness(0.0, 14.0, 0.0, 0.0),
-			Background = (Brush)FindResource("NgBrush"),
-			Foreground = (Brush)FindResource("TextBrush")
+			HorizontalAlignment = HorizontalAlignment.Right
 		}.Apply(delegate(Button c)
 		{
 			c.Click += async delegate
@@ -643,27 +617,20 @@ public partial class MainWindow
 		rulesPanel.Children.Clear();
 		rulesPanel.Children.Add(new TextBlock
 		{
-			Text = "判断模块",
-			FontWeight = FontWeights.Bold,
-			FontSize = 15.0,
-			Margin = new Thickness(0.0, 4.0, 0.0, 8.0)
-		});
-		rulesPanel.Children.Add(new TextBlock
-		{
-			Text = "基本参数 | 结果显示",
-			Foreground = (Brush)FindResource("MutedTextBrush"),
-			Margin = new Thickness(0.0, 0.0, 0.0, 8.0),
-			FontSize = 12.0
+			Text = "条件判定规则",
+			FontWeight = FontWeights.SemiBold,
+			FontSize = 13.0,
+			Margin = new Thickness(0.0, 2.0, 0.0, 6.0)
 		});
 		rulesPanel.Children.Add(new TextBlock
 		{
 			Text = "判断方式",
-			Foreground = (Brush)FindResource("MutedTextBrush"),
-			Margin = new Thickness(0.0, 8.0, 0.0, 3.0)
+			Foreground = (Brush)FindResource("SecondaryTextBrush"),
+			FontSize = 12.0,
+			Margin = new Thickness(0.0, 4.0, 0.0, 4.0)
 		});
 		ComboBox modeCombo = new ComboBox
 		{
-			Height = 26.0,
 			Margin = new Thickness(0.0, 0.0, 0.0, 6.0)
 		};
 		modeCombo.Items.Add("全部条件符合");
@@ -709,7 +676,8 @@ public partial class MainWindow
 		rulesPanel.Children.Add(new Button
 		{
 			Content = "+ 添加条件",
-			Margin = new Thickness(0.0, 10.0, 0.0, 0.0)
+			HorizontalAlignment = HorizontalAlignment.Left,
+			Margin = new Thickness(0.0, 8.0, 0.0, 0.0)
 		}.Apply(delegate(Button c)
 		{
 			c.Click += delegate
@@ -849,8 +817,9 @@ public partial class MainWindow
 			EditorPanel.Children.Add(new TextBlock
 			{
 				Text = item.Label,
-				Foreground = (Brush)FindResource("MutedTextBrush"),
-				Margin = new Thickness(0.0, 10.0, 0.0, 3.0)
+				FontSize = 12.0,
+				Foreground = (Brush)FindResource("SecondaryTextBrush"),
+				Margin = new Thickness(0.0, 10.0, 0.0, 4.0)
 			});
 			switch (item.Kind)
 			{
@@ -920,9 +889,11 @@ public partial class MainWindow
 	{
 		EditorPanel.Children.Add(new TextBlock
 		{
-			Text = "位置修正",
-			FontWeight = FontWeights.Bold,
-			Margin = new Thickness(0.0, 10.0, 0.0, 2.0)
+			Text = "位置修正参数",
+			FontSize = 12.5,
+			FontWeight = FontWeights.SemiBold,
+			Foreground = (Brush)FindResource("TextBrush"),
+			Margin = new Thickness(0.0, 8.0, 0.0, 4.0)
 		});
 		int selfIdx = _recipe?.Nodes.IndexOf(rn) ?? -1;
 		var locators = (_recipe?.Nodes ?? new List<RecipeNode>())
@@ -948,18 +919,17 @@ public partial class MainWindow
 
 		FrameworkElement RefExpr(string text)
 		{
-			var sp = new StackPanel { Orientation = Orientation.Horizontal };
-			sp.Children.Add(new TextBlock
+			var sp = new StackPanel
 			{
-				Text = "\uE71F",
-				FontFamily = new FontFamily("Segoe MDL2 Assets"),
-				FontSize = 12.0,
-				Foreground = (Brush)FindResource("MutedTextBrush"),
-				VerticalAlignment = VerticalAlignment.Center,
-				Margin = new Thickness(0.0, 0.0, 5.0, 0.0),
+				Orientation = Orientation.Horizontal,
 				ToolTip = "自动引用定位来源节点的输出（不需手填）"
-			});
-			sp.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
+			};
+			var icon = UiIcon.Create("Crosshair", 13);
+			if (icon is Shape iconShape) iconShape.Stroke = (Brush)FindResource("AccentBrush");
+			icon.Margin = new Thickness(0.0, 0.0, 5.0, 0.0);
+			icon.VerticalAlignment = VerticalAlignment.Center;
+			sp.Children.Add(icon);
+			sp.Children.Add(new TextBlock { Text = text, FontSize = 12.0, VerticalAlignment = VerticalAlignment.Center });
 			return sp;
 		}
 
@@ -997,7 +967,7 @@ public partial class MainWindow
 		EditorPanel.Children.Add(Row("选择方式", modePanel, 6.0));
 
 		// 定位来源（引用下拉：上游定位节点）
-		var sourceCombo = new ComboBox { Height = 24.0, MinWidth = 170.0 };
+		var sourceCombo = new ComboBox { MinWidth = 170.0 };
 		string RefDisplay(RecipeNode locator) => RefText(locator, "匹配点X/Y");
 		sourceCombo.Items.Add("@input (原图)");
 		foreach (var locator in locators)
@@ -1115,9 +1085,7 @@ public partial class MainWindow
 		EditorPanel.Children.Add(new Button
 		{
 			Content = "创建基准",
-			Width = 90.0,
-			Height = 26.0,
-			Margin = new Thickness(0.0, 4.0, 0.0, 0.0),
+			Margin = new Thickness(0.0, 6.0, 0.0, 0.0),
 			HorizontalAlignment = HorizontalAlignment.Left,
 			ToolTip = "把工件摆到标准位 → 单次执行 → 点此按钮：将定位来源本次输出的位姿存为基准位姿"
 		}.Apply(delegate (Button c)
@@ -1131,9 +1099,11 @@ public partial class MainWindow
 		// 要修正 ROI 的节点（引用勾选：下游检测节点）
 		EditorPanel.Children.Add(new TextBlock
 		{
-			Text = "要修正ROI的节点",
-			Foreground = (Brush)FindResource("MutedTextBrush"),
-			Margin = new Thickness(0.0, 12.0, 0.0, 0.0)
+			Text = "要修正 ROI 的下游节点",
+			FontSize = 12.5,
+			FontWeight = FontWeights.SemiBold,
+			Foreground = (Brush)FindResource("TextBrush"),
+			Margin = new Thickness(0.0, 14.0, 0.0, 2.0)
 		});
 		EditorPanel.Children.Add(new TextBlock
 		{
@@ -1191,9 +1161,11 @@ public partial class MainWindow
 		// 图像显示（结果图上画基准点/运行点十字）
 		EditorPanel.Children.Add(new TextBlock
 		{
-			Text = "图像显示",
-			Foreground = (Brush)FindResource("MutedTextBrush"),
-			Margin = new Thickness(0.0, 12.0, 0.0, 0.0)
+			Text = "图像叠加显示",
+			FontSize = 12.5,
+			FontWeight = FontWeights.SemiBold,
+			Foreground = (Brush)FindResource("TextBrush"),
+			Margin = new Thickness(0.0, 14.0, 0.0, 4.0)
 		});
 		foreach (var (key, label) in new[] { ("show_base", "基准点"), ("show_run", "运行点") })
 		{
@@ -1389,7 +1361,6 @@ public partial class MainWindow
 	{
 		ComboBox combo = new ComboBox
 		{
-			Height = 24.0,
 			Margin = new Thickness(0.0, 0.0, 0.0, 2.0)
 		};
 		int num = _recipe?.Nodes.IndexOf(rn) ?? (-1);
@@ -1462,7 +1433,6 @@ public partial class MainWindow
 	{
 		ComboBox combo = new ComboBox
 		{
-			Height = 24.0,
 			MinWidth = 150.0
 		};
 		int selfIdx = _recipe?.Nodes.IndexOf(rn) ?? (-1);
@@ -1492,7 +1462,6 @@ public partial class MainWindow
 	{
 		ComboBox combo = new ComboBox
 		{
-			Height = 24.0,
 			Margin = new Thickness(0.0, 0.0, 0.0, 2.0)
 		};
 		string[] array = def.Choices ?? Array.Empty<string>();
@@ -1535,7 +1504,6 @@ public partial class MainWindow
 		var devices = new CommDeviceStore(System.IO.Path.Combine(ConfigDir, "comm.json")).Load();
 		ComboBox combo = new ComboBox
 		{
-			Height = 24.0,
 			Margin = new Thickness(0.0, 0.0, 0.0, 2.0)
 		};
 		string? current = rn.Params.TryGetValue(def.Key, out string value) && !string.IsNullOrEmpty(value) ? value : null;
@@ -1577,7 +1545,7 @@ public partial class MainWindow
 		Button button = new Button
 		{
 			Content = "浏览",
-			Width = 60.0
+			Margin = new Thickness(6.0, 0.0, 0.0, 0.0)
 		};
 		button.Click += delegate
 		{
@@ -1611,7 +1579,7 @@ public partial class MainWindow
 		Button button = new Button
 		{
 			Content = "浏览",
-			Width = 60.0
+			Margin = new Thickness(6.0, 0.0, 0.0, 0.0)
 		};
 		button.Click += delegate
 		{
@@ -1791,8 +1759,7 @@ public partial class MainWindow
 		});
 		ComboBox nodeCombo = new ComboBox
 		{
-			Height = 26.0,
-			Margin = new Thickness(0.0, 0.0, 4.0, 0.0)
+			Margin = new Thickness(0.0, 0.0, 6.0, 4.0)
 		};
 		foreach (RecipeNode upstreamNode in GetUpstreamNodes(rn))
 		{
@@ -1807,8 +1774,7 @@ public partial class MainWindow
 		grid.Children.Add(nodeCombo);
 		ComboBox resultCombo = new ComboBox
 		{
-			Height = 26.0,
-			Margin = new Thickness(0.0, 0.0, 4.0, 0.0)
+			Margin = new Thickness(0.0, 0.0, 6.0, 4.0)
 		};
 		string[] array = new string[3] { "OK", "NG", "ERROR" };
 		foreach (string newItem in array)
@@ -1828,7 +1794,8 @@ public partial class MainWindow
 		{
 			Content = "×",
 			Width = 28.0,
-			Height = 26.0,
+			Height = 28.0,
+			VerticalAlignment = VerticalAlignment.Top,
 			Padding = new Thickness(2.0, 0.0, 2.0, 0.0),
 			Margin = new Thickness(0.0)
 		};
@@ -1863,13 +1830,14 @@ public partial class MainWindow
 		{
 			Text = label + "：",
 			Width = 58.0,
-			Foreground = (Brush)FindResource("MutedTextBrush")
+			VerticalAlignment = VerticalAlignment.Center,
+			Foreground = (Brush)FindResource("SecondaryTextBrush")
 		});
 		TextBox box = new TextBox
 		{
 			Text = (isHit ? DisplayDecision(rule.Result, "OK") : DisplayDecision(rule.ElseResult, "NG")),
-			Height = 26.0,
-			Width = 80.0
+			Width = 96.0,
+			HorizontalAlignment = HorizontalAlignment.Left
 		};
 		box.TextChanged += delegate
 		{
